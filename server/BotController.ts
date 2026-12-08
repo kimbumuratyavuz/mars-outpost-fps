@@ -1,0 +1,308 @@
+import {
+  DEFAULT_MAP_ID,
+  getMap,
+  hasLineOfSight,
+  resolvePlayerCollision,
+  type Waypoint,
+} from '../shared/mapData.js';
+import {
+  PLAYER_EYE_HEIGHT,
+  type AnimState,
+  type CaptureZoneState,
+  type GameMode,
+  type MapId,
+  type TeamId,
+  type Vec3,
+  type WeaponId,
+} from '../shared/types.js';
+import { WEAPONS } from '../shared/weapons.js';
+
+export interface BotEntity {
+  id: string;
+  team: TeamId;
+  pos: Vec3;
+  yaw: number;
+  pitch: number;
+  alive: boolean;
+  weaponId: WeaponId;
+  ammo: number;
+  reloadUntil: number;
+  lastShotAt: number;
+  animState: AnimState;
+  // AI memory
+  path: number[];
+  strafeDir: number;
+  strafeSwitchAt: number;
+  nextDecisionAt: number;
+}
+
+export interface EnemyPerception {
+  id: string;
+  team: TeamId;
+  pos: Vec3;
+  alive: boolean;
+  crouching: boolean;
+}
+
+function findNearestWaypoint(waypoints: Waypoint[], x: number, z: number): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (const wp of waypoints) {
+    const dx = wp.x - x;
+    const dz = wp.z - z;
+    const d = dx * dx + dz * dz;
+    if (d < bestD) {
+      bestD = d;
+      best = wp.id;
+    }
+  }
+  return best;
+}
+
+function bfsPath(waypoints: Waypoint[], startId: number, goalId: number): number[] {
+  if (startId === goalId) return [goalId];
+  const queue: number[] = [startId];
+  const cameFrom = new Map<number, number>();
+  cameFrom.set(startId, -1);
+
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (curr === goalId) break;
+    const wp = waypoints[curr];
+    if (!wp) continue;
+    for (const nb of wp.neighbors) {
+      if (!cameFrom.has(nb)) {
+        cameFrom.set(nb, curr);
+        queue.push(nb);
+      }
+    }
+  }
+
+  if (!cameFrom.has(goalId)) return [goalId];
+  const path: number[] = [];
+  let c = goalId;
+  while (c !== -1 && c !== startId) {
+    path.push(c);
+    c = cameFrom.get(c)!;
+  }
+  path.reverse();
+  return path;
+}
+
+function pickGoalWaypoint(
+  waypoints: Waypoint[],
+  bot: BotEntity,
+  mode: GameMode,
+  zones: CaptureZoneState[],
+  enemies: EnemyPerception[]
+): number {
+  if (mode === 'domination') {
+    const targetZones = zones.filter((z) => z.owner !== bot.team || z.contested);
+    if (targetZones.length > 0 && Math.random() < 0.85) {
+      const chosen = targetZones[Math.floor(Math.random() * targetZones.length)];
+      const wp = waypoints.find((w) => w.zone === chosen.id);
+      if (wp) return wp.id;
+    }
+  }
+
+  const aliveEnemies = enemies.filter((e) => e.alive && e.team !== bot.team);
+  if (aliveEnemies.length > 0 && Math.random() < 0.65) {
+    const target = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+    return findNearestWaypoint(waypoints, target.pos.x, target.pos.z);
+  }
+
+  const tacticalIds = [4, 5, 6, 7, 8, 9, 10, 11, 12];
+  return tacticalIds[Math.floor(Math.random() * tacticalIds.length)];
+}
+
+export function stepBotAI(
+  bot: BotEntity,
+  dt: number,
+  now: number,
+  mode: GameMode,
+  zones: CaptureZoneState[],
+  allPlayers: EnemyPerception[],
+  canMoveAndShoot: boolean,
+  onBotFire: (bot: BotEntity, origin: Vec3, dir: Vec3) => void,
+  mapId: MapId = DEFAULT_MAP_ID
+): void {
+  if (!bot.alive) {
+    bot.animState = 'death';
+    return;
+  }
+  if (!canMoveAndShoot) {
+    bot.animState = 'idle';
+    return;
+  }
+
+  const map = getMap(mapId);
+  const waypoints = map.waypoints;
+  const weapon = WEAPONS[bot.weaponId];
+  const eyePos: Vec3 = {
+    x: bot.pos.x,
+    y: bot.pos.y + PLAYER_EYE_HEIGHT,
+    z: bot.pos.z,
+  };
+
+  if (bot.reloadUntil > now) {
+    bot.animState = 'reload';
+  } else if (bot.ammo <= 0) {
+    bot.ammo = weapon.magSize;
+  }
+
+  let visibleEnemy: EnemyPerception | null = null;
+  let visibleDist = 58;
+
+  for (const p of allPlayers) {
+    if (!p.alive || p.team === bot.team || p.id === bot.id) continue;
+    const dx = p.pos.x - bot.pos.x;
+    const dz = p.pos.z - bot.pos.z;
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    if (dist < visibleDist) {
+      const targetEye: Vec3 = {
+        x: p.pos.x,
+        y: p.pos.y + (p.crouching ? 0.9 : 1.35),
+        z: p.pos.z,
+      };
+      if (hasLineOfSight(eyePos, targetEye, mapId)) {
+        visibleDist = dist;
+        visibleEnemy = p;
+      }
+    }
+  }
+
+  const moveSpeed = 5.4 * weapon.moveSpeedMult;
+  let moved = false;
+
+  if (visibleEnemy) {
+    const dx = visibleEnemy.pos.x - bot.pos.x;
+    const dy = (visibleEnemy.pos.y + 1.3) - eyePos.y;
+    const dz = visibleEnemy.pos.z - bot.pos.z;
+    const horizDist = Math.sqrt(dx * dx + dz * dz) || 1;
+
+    const targetYaw = Math.atan2(-dx, -dz);
+    const targetPitch = Math.atan2(dy, horizDist);
+
+    let diff = targetYaw - bot.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    bot.yaw += diff * Math.min(1, dt * 8.5);
+    bot.pitch += (targetPitch - bot.pitch) * Math.min(1, dt * 8.5);
+
+    if (now > bot.strafeSwitchAt) {
+      bot.strafeDir = Math.random() < 0.5 ? -1 : 1;
+      bot.strafeSwitchAt = now + 900 + Math.random() * 1200;
+    }
+
+    const fwdX = -Math.sin(bot.yaw);
+    const fwdZ = -Math.cos(bot.yaw);
+    const rightX = Math.cos(bot.yaw);
+    const rightZ = -Math.sin(bot.yaw);
+
+    let mx = rightX * bot.strafeDir * 0.65;
+    let mz = rightZ * bot.strafeDir * 0.65;
+
+    const idealMin = weapon.id === 'shotgun_i' ? 5 : 12;
+    const idealMax = weapon.id === 'shotgun_i' ? 14 : 26;
+    if (horizDist > idealMax) {
+      mx += fwdX * 0.7;
+      mz += fwdZ * 0.7;
+    } else if (horizDist < idealMin) {
+      mx -= fwdX * 0.55;
+      mz -= fwdZ * 0.55;
+    }
+
+    const mLen = Math.sqrt(mx * mx + mz * mz);
+    if (mLen > 0.01) {
+      bot.pos.x += (mx / mLen) * moveSpeed * 0.75 * dt;
+      bot.pos.z += (mz / mLen) * moveSpeed * 0.75 * dt;
+      resolvePlayerCollision(bot.pos, false, undefined, mapId);
+      moved = true;
+    }
+
+    const minIntervalMs = Math.max((60_000 / weapon.fireRateRpm) * 1.35, 160);
+    if (
+      Math.abs(diff) < 0.25 &&
+      bot.reloadUntil <= now &&
+      now - bot.lastShotAt >= minIntervalMs
+    ) {
+      if (bot.ammo > 0) {
+        bot.ammo -= 1;
+        bot.lastShotAt = now;
+        const aimDir: Vec3 = {
+          x: -Math.sin(bot.yaw) * Math.cos(bot.pitch),
+          y: Math.sin(bot.pitch),
+          z: -Math.cos(bot.yaw) * Math.cos(bot.pitch),
+        };
+        onBotFire(bot, eyePos, aimDir);
+        bot.animState = 'shoot';
+        if (bot.ammo <= 0) {
+          bot.reloadUntil = now + weapon.reloadTimeSec * 1000;
+        }
+        return;
+      }
+    }
+
+    if (bot.reloadUntil <= now) {
+      bot.animState = moved
+        ? bot.strafeDir > 0
+          ? 'strafe_right'
+          : 'strafe_left'
+        : 'idle';
+    }
+    return;
+  }
+
+  if (bot.path.length === 0 || now > bot.nextDecisionAt) {
+    const startWp = findNearestWaypoint(waypoints, bot.pos.x, bot.pos.z);
+    const goalWp = pickGoalWaypoint(waypoints, bot, mode, zones, allPlayers);
+    bot.path = bfsPath(waypoints, startWp, goalWp);
+    bot.nextDecisionAt = now + 7000 + Math.random() * 5000;
+  }
+
+  if (mode === 'domination') {
+    for (let i = 0; i < map.captureZones.length; i++) {
+      const def = map.captureZones[i];
+      const st = zones[i];
+      const dx = bot.pos.x - def.position.x;
+      const dz = bot.pos.z - def.position.z;
+      if (dx * dx + dz * dz < (def.radius - 1) ** 2 && st.owner !== bot.team) {
+        bot.yaw += dt * 1.1;
+        bot.pitch = 0;
+        bot.animState = bot.reloadUntil > now ? 'reload' : 'idle';
+        return;
+      }
+    }
+  }
+
+  if (bot.path.length > 0) {
+    const wp = waypoints[bot.path[0]];
+    if (!wp) {
+      bot.path.shift();
+    } else {
+      const dx = wp.x - bot.pos.x;
+      const dz = wp.z - bot.pos.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+
+      if (dist < 1.8) {
+        bot.path.shift();
+      } else {
+        const targetYaw = Math.atan2(-dx, -dz);
+        let diff = targetYaw - bot.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        bot.yaw += diff * Math.min(1, dt * 7);
+        bot.pitch *= Math.max(0, 1 - dt * 6);
+
+        bot.pos.x += (dx / dist) * moveSpeed * dt;
+        bot.pos.z += (dz / dist) * moveSpeed * dt;
+        resolvePlayerCollision(bot.pos, false, undefined, mapId);
+        moved = true;
+      }
+    }
+  }
+
+  if (bot.reloadUntil <= now) {
+    bot.animState = moved ? 'run' : 'idle';
+  }
+}

@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0f1923" />
+    <title>Mars Outpost FPS — 5v5 Online Arena</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Teko:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="game-canvas-container"></div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="overlay visible">
+      <div class="loading-card glass">
+        <div class="brand-badge">5v5 ONLINE TACTICAL FPS</div>
+        <h1 class="brand-title">MARS OUTPOST</h1>
+        <p id="loading-label" class="muted">3D Varlıklar yükleniyor...</p>
+        <div class="progress-track">
+          <div id="loading-bar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div id="loading-pct" class="loading-pct">0%</div>
+      </div>
+    </div>
+
+    <!-- Home Screen -->
+    <div id="home-screen" class="overlay">
+      <div class="home-shell">
+        <header class="home-header">
+          <div>
+            <div class="brand-badge">TARAYICI TABANLI 5v5 ARENA</div>
+            <h1 class="brand-title">MARS OUTPOST <span class="accent">FPS</span></h1>
+          </div>
+          <div class="nick-box glass">
+            <div class="nick-top-row">
+              <label for="nickname-input">OYUNCU ADIN (GİRİŞSİZ)</label>
+              <button data-fullscreen-btn class="btn btn-ghost btn-sm">⛶ TAM EKRAN</button>
+            </div>
+            <input id="nickname-input" type="text" maxlength="18" placeholder="Takma adın..." />
+            <span id="conn-badge" class="conn-dot">Bağlanıyor...</span>
+          </div>
+        </header>
+
+        <div class="home-grid">
+          <!-- Create Room -->
+          <section class="panel glass">
+            <h2>Yeni Oda Kur</h2>
+            <p class="muted">Kendi odanı aç, Oda ID'sini paylaş, takımını seç ve maçı yönet.</p>
+            <div class="form-row">
+              <label for="create-room-name">Oda Adı</label>
+              <input id="create-room-name" type="text" maxlength="32" placeholder="Örn: Mars Karargahı 5v5" />
+            </div>
+            <div class="form-row">
+              <label for="create-map">Harita</label>
+              <select id="create-map">
+                <option value="mars_outpost">Mars Outpost — Kızıl Uzay Üssü (12)</option>
+                <option value="ascent_station">Ascent Village — Yeşil Köy · Valorant Tarzı (14)</option>
+                <option value="dust_colony">Dust Fortress — Çöl Kalesi · CS Dust2 Tarzı</option>
+              </select>
+            </div>
+            <div class="form-row two-col">
+              <div>
+                <label for="create-mode">Oyun Modu</label>
+                <select id="create-mode">
+                  <option value="tdm">Team Deathmatch (TDM)</option>
+                  <option value="domination">Bölge Ele Geçirme (A/B/C)</option>
+                  <option value="rounds">Tur Tabanlı (CS/Valorant)</option>
+                </select>
+              </div>
+              <div>
+                <label for="create-visibility">Görünürlük</label>
+                <select id="create-visibility">
+                  <option value="public">Herkese Açık</option>
+                  <option value="private">Özel (Sadece ID ile)</option>
+                </select>
+              </div>
+            </div>
+            <button id="btn-create-room" class="btn btn-primary btn-lg">ODA OLUŞTUR</button>
+          </section>
+
+          <!-- Join By Room ID -->
+          <section class="panel glass">
+            <h2>Oda ID ile Katıl</h2>
+            <p class="muted">Arkadaşından aldığın 6 haneli Oda ID'sini girerek anında bağlan.</p>
+            <div class="form-row">
+              <label for="join-room-id">Oda ID</label>
+              <input
+                id="join-room-id"
+                type="text"
+                maxlength="8"
+                class="code-input"
+                placeholder="ÖR: K7M4P9"
+              />
+            </div>
+            <button id="btn-join-room" class="btn btn-accent btn-lg">ODAYA GİR</button>
+
+            <div class="divider"></div>
+            <div class="rooms-header">
+              <h3>Açık Odalar</h3>
+              <button id="btn-refresh-rooms" class="btn btn-ghost btn-sm">Yenile</button>
+            </div>
+            <div id="public-rooms-list" class="rooms-list">
+              <div class="empty-note">Henüz açık oda yok. İlk odayı sen kur!</div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5v5 Room Lobby Screen -->
+    <div id="lobby-screen" class="overlay">
+      <div class="lobby-shell glass">
+        <header class="lobby-header">
+          <div class="lobby-title-wrap">
+            <span id="lobby-mode-pill" class="mode-pill">TDM</span>
+            <span id="lobby-map-pill" class="mode-pill" style="background: rgba(23,230,178,0.16); color: #17e6b2; border: 1px solid #17e6b2;">MARS OUTPOST</span>
+            <h2 id="lobby-room-name">Mars Odası</h2>
+          </div>
+          <div class="room-id-bar">
+            <span class="muted">ODA ID:</span>
+            <strong id="lobby-room-id" class="room-code">------</strong>
+            <button id="btn-copy-id" class="btn btn-ghost btn-sm">ID Kopyala</button>
+            <button id="btn-copy-link" class="btn btn-ghost btn-sm">Link Kopyala</button>
+            <button data-fullscreen-btn class="btn btn-ghost btn-sm">⛶ TAM EKRAN</button>
+            <button id="btn-leave-room" class="btn btn-danger btn-sm">Ayrıl</button>
+          </div>
+        </header>
+
+        <div class="lobby-teams">
+          <!-- Team Alpha -->
+          <div class="team-column team-alpha">
+            <div class="team-header">
+              <div>
+                <h3>ALPHA TAKIMI</h3>
+                <span id="alpha-count" class="team-count">0 / 5</span>
+              </div>
+              <div class="team-actions">
+                <button id="btn-join-alpha" class="btn btn-alpha btn-sm">Bu Tarafa Geç</button>
+                <button id="btn-bot-alpha" class="btn btn-ghost btn-sm host-only">+ Bot</button>
+              </div>
+            </div>
+            <div id="alpha-slots" class="slots-list"></div>
+          </div>
+
+          <!-- Center Settings & Start -->
+          <div class="lobby-center">
+            <div class="settings-box">
+              <h3>Maç Ayarları</h3>
+              <div class="form-row">
+                <label for="lobby-map-select">Harita</label>
+                <select id="lobby-map-select" class="host-control">
+                  <option value="mars_outpost">Mars Outpost (Uzay Üssü)</option>
+                  <option value="ascent_station">Ascent Village (Yeşil Köy · Valorant)</option>
+                  <option value="dust_colony">Dust Fortress (Çöl Kalesi · CS Dust2)</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label for="lobby-mode-select">Oyun Modu</label>
+                <select id="lobby-mode-select" class="host-control">
+                  <option value="tdm">Team Deathmatch (TDM)</option>
+                  <option value="domination">Bölge Ele Geçirme (A/B/C)</option>
+                  <option value="rounds">Tur Tabanlı (Elimination)</option>
+                </select>
+              </div>
+              <div class="form-row two-col">
+                <div>
+                  <label id="lobby-score-label" for="lobby-score-limit">Skor Limiti</label>
+                  <input id="lobby-score-limit" type="number" min="1" max="300" class="host-control" />
+                </div>
+                <div>
+                  <label id="lobby-time-label" for="lobby-time-limit">Süre (sn)</label>
+                  <input id="lobby-time-limit" type="number" min="30" max="1200" step="30" class="host-control" />
+                </div>
+              </div>
+              <div class="bot-bar host-only">
+                <button id="btn-fill-bots" class="btn btn-ghost btn-sm">Boş Slotları Botla Doldur</button>
+                <button id="btn-clear-bots" class="btn btn-ghost btn-sm">Botları Temizle</button>
+              </div>
+            </div>
+
+            <div class="start-box">
+              <button id="btn-start-match" class="btn btn-primary btn-lg host-only">MAÇI BAŞLAT</button>
+              <div id="guest-wait-note" class="muted guest-only">
+                Oda kurucusu maçı başlattığında otomatik oyuna gireceksiniz...
+              </div>
+              <div class="controls-hint">
+                <span><b>WASD</b> Hareket</span>
+                <span><b>Sol Tık</b> Ateş</span>
+                <span><b>Sağ Tık</b> Nişan/Dürbün</span>
+                <span><b>Space</b> Zıpla</span>
+                <span><b>Shift</b> Koş</span>
+                <span><b>Ctrl/C</b> Çömel</span>
+                <span><b>R</b> Şarjör</span>
+                <span><b>1/2</b> Silah</span>
+                <span><b>G</b> Bomba</span>
+                <span><b>F</b> Silah Al</span>
+                <span><b>B</b> Silah Seç</span>
+                <span><b>TAB</b> Skor</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Team Omega -->
+          <div class="team-column team-omega">
+            <div class="team-header">
+              <div>
+                <h3>OMEGA TAKIMI</h3>
+                <span id="omega-count" class="team-count">0 / 5</span>
+              </div>
+              <div class="team-actions">
+                <button id="btn-join-omega" class="btn btn-omega btn-sm">Bu Tarafa Geç</button>
+                <button id="btn-bot-omega" class="btn btn-ghost btn-sm host-only">+ Bot</button>
+              </div>
+            </div>
+            <div id="omega-slots" class="slots-list"></div>
+          </div>
+        </div>
+
+        <!-- Loadout Picker -->
+        <div class="loadout-bar">
+          <div class="loadout-section">
+            <span class="loadout-label">ANA SİLAH (SLOT 1):</span>
+            <div id="primary-weapons-grid" class="weapon-chips"></div>
+          </div>
+          <div class="loadout-section">
+            <span class="loadout-label">İKİNCİL (SLOT 2):</span>
+            <div id="secondary-weapons-grid" class="weapon-chips"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- In-Game HUD -->
+    <div id="hud-layer" class="hud hidden">
+      <!-- Top Scoreboard -->
+      <div class="hud-top">
+        <div class="score-pill alpha">
+          <span class="team-tag">ALPHA</span>
+          <strong id="hud-alpha-score">0</strong>
+        </div>
+        <div class="timer-pill">
+          <div id="hud-mode-badge" class="hud-mode-sub">TDM</div>
+          <strong id="hud-timer">07:00</strong>
+        </div>
+        <div class="score-pill omega">
+          <strong id="hud-omega-score">0</strong>
+          <span class="team-tag">OMEGA</span>
+        </div>
+      </div>
+
+      <!-- Domination Zone Bar -->
+      <div id="hud-zones" class="hud-zones hidden"></div>
+
+      <!-- Top-Left Minimap -->
+      <div class="minimap-wrap">
+        <canvas id="minimap-canvas" width="220" height="156"></canvas>
+        <div id="hud-region-name" class="minimap-region">BÖLGE · ARENA</div>
+        <div class="minimap-meta">
+          <span id="hud-room-code">ID: ------</span>
+          <span id="hud-ping">0 ms</span>
+        </div>
+      </div>
+
+      <!-- Top-Right Kill Feed -->
+      <div id="kill-feed" class="kill-feed"></div>
+
+      <!-- Center Banner (Round Prep / Round Win) -->
+      <div id="center-banner" class="center-banner hidden"></div>
+
+      <!-- Sniper Scope Overlay -->
+      <div id="sniper-scope" class="sniper-scope hidden">
+        <div class="scope-ring">
+          <div class="scope-line-h"></div>
+          <div class="scope-line-v"></div>
+          <div class="scope-dot"></div>
+        </div>
+      </div>
+
+      <!-- Dynamic Crosshair, Hitmarker & 360° Directional Damage Indicator -->
+      <div id="damage-indicators" class="damage-indicators"></div>
+      <div id="crosshair" class="crosshair">
+        <div class="ch-line ch-top"></div>
+        <div class="ch-line ch-bottom"></div>
+        <div class="ch-line ch-left"></div>
+        <div class="ch-line ch-right"></div>
+        <div class="ch-dot"></div>
+      </div>
+      <div id="hitmarker" class="hitmarker"></div>
+
+      <!-- Pickup Dropped Weapon Prompt ([F] / Mobile Tap) -->
+      <button id="pickup-prompt" class="pickup-prompt hidden" type="button"></button>
+
+      <!-- Damage Vignette -->
+      <div id="damage-vignette" class="damage-vignette"></div>
+
+      <!-- Bottom-Left Health -->
+      <div class="hud-bottom-left glass-hud">
+        <div class="hp-header">
+          <span>SAĞLIK</span>
+          <strong id="hud-hp-num">100</strong>
+        </div>
+        <div class="hp-track">
+          <div id="hud-hp-bar" class="hp-fill" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <!-- Bottom-Right Weapon & Ammo -->
+      <div class="hud-bottom-right glass-hud">
+        <div class="weapon-row">
+          <span id="hud-weapon-name" class="weapon-name">AR-A Pulse</span>
+          <span class="ammo-readout">
+            <strong id="hud-ammo-curr">30</strong>
+            <span class="muted">/ <span id="hud-ammo-max">30</span></span>
+          </span>
+        </div>
+        <div id="hud-reload-wrap" class="reload-track hidden">
+          <div id="hud-reload-bar" class="reload-fill"></div>
+        </div>
+        <div class="slot-hints">
+          <span id="hud-slot-1" class="slot-pill active">1 · AR-A</span>
+          <span id="hud-slot-2" class="slot-pill">2 · P-A</span>
+          <span id="hud-grenade-pill" class="slot-pill grenade-pill">G · BOMBA (2)</span>
+          <span id="hud-shop-pill" class="slot-pill shop-hint">B · Silah Seç (10s)</span>
+        </div>
+      </div>
+
+      <!-- Death / Killer Info Banner -->
+      <div id="death-overlay" class="death-overlay hidden">
+        <div class="death-card glass">
+          <div class="death-top">
+            <span class="death-badge">ELENDİN</span>
+            <span id="death-hs-badge" class="death-hs-badge hidden">KAFA VURUŞU</span>
+          </div>
+          <div class="death-killer-row">
+            <div class="death-killer-info">
+              <div class="death-label">SENİ ELEYEN RAKİP</div>
+              <h2 id="death-title">RAKİP</h2>
+              <div id="death-killer-hp" class="death-killer-hp"></div>
+            </div>
+            <div class="death-weapon-box">
+              <img id="death-weapon-img" class="death-weapon-img hidden" alt="" />
+              <span id="death-weapon-name" class="death-weapon-name"></span>
+            </div>
+          </div>
+          <p id="death-sub" class="death-sub">4 saniye içinde yeniden doğuluyor...</p>
+        </div>
+      </div>
+
+      <!-- B-Key Weapon Selection Overlay (Match Start / Every Spawn / Press B) -->
+      <div id="weapon-shop-overlay" class="overlay">
+        <div class="shop-card glass">
+          <div class="shop-header">
+            <div>
+              <div class="brand-badge">SİLAH SEÇİM ALANI · [B]</div>
+              <h2>TEÇHİZATINI SEÇ</h2>
+              <p id="shop-subtitle" class="muted">Ana ve ikincil silahını seçip savaşa katıl.</p>
+            </div>
+            <button id="btn-shop-confirm" class="btn btn-primary">ONAYLA VE OYNA (B)</button>
+          </div>
+
+          <div class="shop-section">
+            <div class="shop-section-title">ANA SİLAHLAR (SLOT 1)</div>
+            <div id="weapon-shop-primary" class="shop-grid primary"></div>
+          </div>
+
+          <div class="shop-section">
+            <div class="shop-section-title">İKİNCİL TABANCALAR (SLOT 2)</div>
+            <div id="weapon-shop-secondary" class="shop-grid secondary"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top-Right Quick Utility (Visible on Mobile / Unlocked Cursor) -->
+      <div id="hud-util-bar" class="hud-util-bar">
+        <button id="btn-mobile-score" class="util-btn mobile-only-btn" title="Skor Tablosu">SKOR</button>
+        <button id="btn-mobile-pause" class="util-btn mobile-only-btn" title="Ayarlar / Menü">⚙</button>
+        <button data-fullscreen-btn data-compact="1" class="util-btn mobile-only-btn" title="Tam Ekran">⛶</button>
+      </div>
+
+      <!-- Mobile Touch Controls & Draggable HUD Layer -->
+      <div id="mobile-controls" class="mobile-controls hidden">
+        <div id="touch-look-pad" class="touch-look-pad"></div>
+
+        <!-- Virtual Analog Joystick -->
+        <div id="mc-joystick" class="mc-item mc-joystick">
+          <div class="mc-joy-ring"></div>
+          <div id="mc-joystick-knob" class="mc-joy-knob"></div>
+        </div>
+
+        <!-- Customizable Touch Action Buttons -->
+        <button id="mc-fire" class="mc-item mc-btn mc-fire" type="button">ATEŞ</button>
+        <button id="mc-ads" class="mc-item mc-btn mc-ads" type="button">NİŞAN</button>
+        <button id="mc-jump" class="mc-item mc-btn" type="button">ZIPLA</button>
+        <button id="mc-crouch" class="mc-item mc-btn" type="button">ÇÖMEL</button>
+        <button id="mc-reload" class="mc-item mc-btn" type="button">R</button>
+        <button id="mc-grenade" class="mc-item mc-btn mc-grenade" type="button">G</button>
+        <button id="mc-swap" class="mc-item mc-btn" type="button">1/2</button>
+        <button id="mc-shop" class="mc-item mc-btn mc-shop" type="button">B</button>
+      </div>
+
+      <!-- HUD Layout Editor Toolbar (Drag & Drop Controls) -->
+      <div id="hud-editor-bar" class="hud-editor-bar glass hidden">
+        <div class="editor-head">
+          <span class="brand-badge" style="margin: 0">BUTON DÜZENLEYİCİ</span>
+          <strong id="hud-edit-selected-name">Ateş Et</strong>
+          <span class="muted">Butonları parmakla/fareyle istediğin yere sürükle</span>
+        </div>
+        <div class="editor-sliders">
+          <label>Boyut: <b id="hud-edit-size-val">100%</b>
+            <input id="hud-edit-size" type="range" min="70" max="150" step="5" value="100" />
+          </label>
+          <label>Saydamlık: <b id="hud-edit-opacity-val">84%</b>
+            <input id="hud-edit-opacity" type="range" min="35" max="100" step="5" value="84" />
+          </label>
+        </div>
+        <div class="editor-actions">
+          <button id="btn-hud-save" class="btn btn-primary btn-sm">KAYDET</button>
+          <button id="btn-hud-reset" class="btn btn-ghost btn-sm">SIFIRLA</button>
+          <button id="btn-hud-cancel" class="btn btn-danger btn-sm">İPTAL</button>
+        </div>
+      </div>
+
+      <!-- Portrait Orientation Hint (Mobile) -->
+      <div id="rotate-hint" class="rotate-hint hidden">
+        <div class="rotate-card glass">
+          <div class="brand-badge">MOBİL YATAY MOD</div>
+          <h2>TELEFONU YATAY ÇEVİR</h2>
+          <p class="muted">En iyi FPS deneyimi için tam ekran yatay mod önerilir.</p>
+          <button data-fullscreen-btn class="btn btn-primary">⛶ YATAY TAM EKRAN</button>
+        </div>
+      </div>
+
+      <!-- Click-to-Play / Pause Overlay -->
+      <div id="pause-overlay" class="overlay">
+        <div class="pause-card glass">
+          <h2>OYUN DURAKLATILDI</h2>
+          <p class="muted">Oynanışa devam etmek için tıklayın. (<kbd>TAB</kbd> Skor Tablosu)</p>
+          <button id="btn-resume-play" class="btn btn-primary btn-lg">OYUNA DEVAM ET</button>
+
+          <div class="pause-settings">
+            <div class="form-row">
+              <label for="sens-slider">Fare Hassasiyeti: <span id="sens-val">2.1</span></label>
+              <input id="sens-slider" type="range" min="0.5" max="6" step="0.1" value="2.1" />
+            </div>
+            <div class="form-row">
+              <label for="vol-slider">Ses Seviyesi: <span id="vol-val">55%</span></label>
+              <input id="vol-slider" type="range" min="0" max="100" step="5" value="55" />
+            </div>
+            <div class="form-row mobile-toggle-row">
+              <label class="checkbox-label">
+                <input id="mobile-controls-toggle" type="checkbox" />
+                <span>Mobil Dokunmatik Kontroller</span>
+              </label>
+              <button id="btn-edit-hud" class="btn btn-accent btn-sm">Buton Yerlerini Düzenle</button>
+            </div>
+          </div>
+
+          <div id="pause-loadout-wrap" class="pause-loadout">
+            <span class="muted">Doğuş Alanı Silah Seçimi (İlk 10 sn):</span>
+            <div class="form-row two-col">
+              <select id="pause-primary-select"></select>
+              <select id="pause-secondary-select"></select>
+            </div>
+          </div>
+
+          <div class="pause-actions">
+            <button data-fullscreen-btn class="btn btn-ghost btn-sm">⛶ TAM EKRAN</button>
+            <button id="btn-pause-shop" class="btn btn-accent btn-sm">Silah Seç (B)</button>
+            <button id="btn-pause-alpha" class="btn btn-alpha btn-sm">Alpha'ya Geç</button>
+            <button id="btn-pause-omega" class="btn btn-omega btn-sm">Omega'ya Geç</button>
+            <button id="btn-pause-lobby" class="btn btn-ghost btn-sm host-only">Lobiye Dön</button>
+            <button id="btn-pause-leave" class="btn btn-danger btn-sm">Odadan Ayrıl</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB Scoreboard -->
+      <div id="scoreboard-overlay" class="scoreboard-overlay hidden">
+        <div class="scoreboard-card glass">
+          <div class="sb-header">
+            <h3 id="sb-title">MARS OUTPOST — SKOR TABLOSU</h3>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span id="sb-room-id" class="room-code"></span>
+              <button id="btn-sb-close" class="btn btn-ghost btn-sm">KAPAT (TAB)</button>
+            </div>
+          </div>
+          <div class="sb-columns">
+            <div class="sb-team alpha">
+              <div class="sb-team-head">ALPHA TAKIMI <span id="sb-alpha-score">0</span></div>
+              <table>
+                <thead>
+                  <tr><th>Oyuncu</th><th>K</th><th>D</th><th>Skor</th><th>Ping</th><th class="host-only">İşlem</th></tr>
+                </thead>
+                <tbody id="sb-alpha-body"></tbody>
+              </table>
+            </div>
+            <div class="sb-team omega">
+              <div class="sb-team-head">OMEGA TAKIMI <span id="sb-omega-score">0</span></div>
+              <table>
+                <thead>
+                  <tr><th>Oyuncu</th><th>K</th><th>D</th><th>Skor</th><th>Ping</th><th class="host-only">İşlem</th></tr>
+                </thead>
+                <tbody id="sb-omega-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Match End Overlay -->
+    <div id="match-end-screen" class="overlay">
+      <div class="end-card glass">
+        <div class="brand-badge">MAÇ SONA ERDİ</div>
+        <h1 id="end-winner-title">ALPHA KAZANDI!</h1>
+        <p id="end-reason" class="muted"></p>
+        <div class="end-score-line">
+          <span class="alpha-text">ALPHA <strong id="end-alpha-score">0</strong></span>
+          <span class="muted">—</span>
+          <span class="omega-text"><strong id="end-omega-score">0</strong> OMEGA</span>
+        </div>
+        <div id="end-table-wrap" class="end-table-wrap"></div>
+        <div class="end-actions">
+          <button id="btn-end-lobby" class="btn btn-primary host-only">LOBİYE DÖN / TEKRAR OYNA</button>
+          <button id="btn-end-leave" class="btn btn-danger">ODADAN AYRIL</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- First-Visit Fullscreen Offer Modal -->
+    <div id="fullscreen-prompt-overlay" class="overlay">
+      <div class="fs-prompt-card glass">
+        <div class="brand-badge">TAM EKRAN DENEYİMİ</div>
+        <h2>TAM EKRAN MODUNA GEÇİLSİN Mİ?</h2>
+        <p class="muted">
+          Oyun esnasında fare oyuna kilitlendiği için maça girmeden önce tam ekrana geçmeniz önerilir.
+          Mobilde otomatik olarak yatay moda geçer.
+        </p>
+        <div class="fs-prompt-actions">
+          <button id="btn-fs-accept" class="btn btn-primary btn-lg">⛶ TAM EKRANA GEÇ</button>
+          <button id="btn-fs-skip" class="btn btn-ghost">ŞİMDİLİK GEÇ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

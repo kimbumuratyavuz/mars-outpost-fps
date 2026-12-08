@@ -1,0 +1,1714 @@
+import {
+  DEFAULT_MAP_ID,
+  getMap,
+  hasLineOfSight,
+  isNearTeamSpawn,
+  isValidMapId,
+  resolvePlayerCollision,
+} from '../shared/mapData.js';
+import {
+  MAX_PLAYERS_PER_TEAM,
+  PLAYER_CROUCH_EYE_HEIGHT,
+  PLAYER_EYE_HEIGHT,
+  PLAYER_MAX_HP,
+  type AnimState,
+  type CaptureZoneState,
+  type ClientMoveInput,
+  type ClientShootInput,
+  type ClientThrowGrenadeInput,
+  type DamageTakenPayload,
+  type DroppedWeaponNetState,
+  type GameMode,
+  type GameSnapshot,
+  type GrenadeExplodeBroadcast,
+  type GrenadeNetState,
+  type HitConfirmPayload,
+  type KillFeedEntry,
+  type KillWeaponId,
+  type Loadout,
+  type MatchEndPayload,
+  type PlayerLobbyInfo,
+  type PlayerNetState,
+  type RoomSettings,
+  type RoomStatePayload,
+  type RoomStatus,
+  type RoundEndPayload,
+  type RoundPhase,
+  type ShotBroadcast,
+  type TeamId,
+  type Vec3,
+  type WeaponId,
+} from '../shared/types.js';
+import { DEFAULT_LOADOUT, WEAPONS, isValidWeaponId } from '../shared/weapons.js';
+import { stepBotAI, type BotEntity } from './BotController.js';
+import { resolveAuthoritativeShot, type CombatTarget } from './CombatSystem.js';
+
+interface PosHistorySample {
+  time: number;
+  x: number;
+  y: number;
+  z: number;
+  crouching: boolean;
+}
+
+interface ServerGrenade {
+  id: string;
+  ownerId: string;
+  team: TeamId;
+  pos: Vec3;
+  vel: Vec3;
+  createdAt: number;
+  explodeAt: number;
+  fuseSec: number;
+}
+
+interface ServerDroppedWeapon {
+  id: string;
+  weaponId: WeaponId;
+  ammo: number;
+  pos: Vec3;
+  yaw: number;
+  ttlSec: number;
+}
+
+const STARTING_GRENADES = 2;
+const GRENADE_FUSE_SEC = 1.8;
+const GRENADE_RADIUS = 8.5;
+const GRENADE_MAX_DAMAGE = 115;
+const BUY_WINDOW_MS = 10_000;
+const BUY_ZONE_RADIUS = 16;
+const DROPPED_WEAPON_TTL_SEC = 15;
+const PICKUP_RADIUS = 2.6;
+
+interface ServerPlayer {
+  id: string;
+  sessionId: string;
+  nickname: string;
+  team: TeamId;
+  isBot: boolean;
+  loadout: Loadout;
+  weaponId: WeaponId;
+  grenades: number;
+  lastGrenadeAt: number;
+  ammoByWeapon: Record<string, number>;
+  reloadUntil: number;
+  lastShotAt: number;
+  pos: Vec3;
+  yaw: number;
+  pitch: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  crouching: boolean;
+  animState: AnimState;
+  respawnAt: number;
+  spawnedAt: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  ping: number;
+  history: PosHistorySample[];
+  botAI?: BotEntity;
+}
+
+export interface RoomEventSink {
+  emitToRoom(roomId: string, event: string, payload: unknown): void;
+  emitToPlayer(playerId: string, event: string, payload: unknown): void;
+  onPlayerKicked?(roomId: string, playerId: string, reason: string): void;
+}
+
+const BOT_NAMES = [
+  'Nova-AI',
+  'Valkyrie-AI',
+  'Orion-AI',
+  'Atlas-AI',
+  'Helios-AI',
+  'Vega-AI',
+  'Titan-AI',
+  'Phoenix-AI',
+  'Draco-AI',
+  'Kestrel-AI',
+];
+
+const BOT_PRIMARY_POOL: WeaponId[] = ['ar_a', 'ar_g', 'uzi_c', 'shotgun_i', 'heavy_f'];
+
+const MODE_DEFAULTS: Record<GameMode, { scoreLimit: number; timeLimitSec: number }> = {
+  tdm: { scoreLimit: 35, timeLimitSec: 420 },
+  domination: { scoreLimit: 150, timeLimitSec: 480 },
+  rounds: { scoreLimit: 5, timeLimitSec: 90 },
+};
+
+export class GameRoom {
+  readonly roomId: string;
+  hostId: string;
+  status: RoomStatus = 'lobby';
+  settings: RoomSettings;
+  players = new Map<string, ServerPlayer>();
+  scores: Record<TeamId, number> = { alpha: 0, omega: 0 };
+  timeRemainingSec = 420;
+  roundNumber = 0;
+  roundPhase: RoundPhase = 'live';
+  roundTimerSec = 0;
+  zones: CaptureZoneState[] = [];
+
+  private sink: RoomEventSink;
+  private kickedSessions = new Map<string, number>(); // sessionId -> expiry timestamp
+  private tickHandle: ReturnType<typeof setInterval> | null = null;
+  private lastTickAt = Date.now();
+  private domScoreAccum = 0;
+  private botCounter = 0;
+  private killCounter = 0;
+  private grenadeCounter = 0;
+  private dropCounter = 0;
+  grenades: ServerGrenade[] = [];
+  droppedWeapons: ServerDroppedWeapon[] = [];
+
+  constructor(
+    roomId: string,
+    hostId: string,
+    settings: Partial<RoomSettings>,
+    sink: RoomEventSink
+  ) {
+    this.roomId = roomId;
+    this.hostId = hostId;
+    this.sink = sink;
+    const mode: GameMode = settings.mode ?? 'tdm';
+    const def = MODE_DEFAULTS[mode];
+    const mapId = settings.mapId && isValidMapId(settings.mapId) ? settings.mapId : DEFAULT_MAP_ID;
+    this.settings = {
+      roomName: (settings.roomName || `Mars Odası ${roomId}`).slice(0, 32),
+      mode,
+      mapId,
+      scoreLimit: settings.scoreLimit ?? def.scoreLimit,
+      timeLimitSec: settings.timeLimitSec ?? def.timeLimitSec,
+      isPublic: settings.isPublic ?? true,
+      maxPerTeam: Math.min(MAX_PLAYERS_PER_TEAM, Math.max(1, settings.maxPerTeam ?? MAX_PLAYERS_PER_TEAM)),
+    };
+    this.resetZones();
+  }
+
+  private resetZones(): void {
+    const map = getMap(this.settings.mapId);
+    this.zones = map.captureZones.map((z) => ({
+      id: z.id,
+      label: z.label,
+      owner: null,
+      progress: 0,
+      contested: false,
+    }));
+  }
+
+  getTeamCount(team: TeamId): number {
+    let count = 0;
+    for (const p of this.players.values()) {
+      if (p.team === team) count++;
+    }
+    return count;
+  }
+
+  getHumanCount(): number {
+    let count = 0;
+    for (const p of this.players.values()) {
+      if (!p.isBot) count++;
+    }
+    return count;
+  }
+
+  private chooseAutoTeam(preferred?: TeamId): TeamId | null {
+    const alphaCount = this.getTeamCount('alpha');
+    const omegaCount = this.getTeamCount('omega');
+    const cap = this.settings.maxPerTeam;
+
+    if (preferred) {
+      if (preferred === 'alpha' && alphaCount < cap) return 'alpha';
+      if (preferred === 'omega' && omegaCount < cap) return 'omega';
+    }
+    if (alphaCount < cap && alphaCount <= omegaCount) return 'alpha';
+    if (omegaCount < cap) return 'omega';
+    if (alphaCount < cap) return 'alpha';
+    return null;
+  }
+
+  private createAmmoMap(loadout: Loadout): Record<string, number> {
+    return {
+      [loadout.primary]: WEAPONS[loadout.primary].magSize,
+      [loadout.secondary]: WEAPONS[loadout.secondary].magSize,
+    };
+  }
+
+  private pickSpawn(team: TeamId, indexHint?: number): { pos: Vec3; yaw: number } {
+    const spawns = getMap(this.settings.mapId).spawnPoints[team];
+    if (indexHint !== undefined) {
+      const s = spawns[indexHint % spawns.length];
+      return { pos: { ...s.pos }, yaw: s.yaw };
+    }
+    // Choose spawn farthest from alive enemies
+    let best = spawns[0];
+    let bestScore = -1;
+    for (const sp of spawns) {
+      let minEnemyDist = Infinity;
+      for (const p of this.players.values()) {
+        if (!p.alive || p.team === team) continue;
+        const dx = p.pos.x - sp.pos.x;
+        const dz = p.pos.z - sp.pos.z;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        if (d < minEnemyDist) minEnemyDist = d;
+      }
+      const jitter = Math.random() * 2;
+      if (minEnemyDist + jitter > bestScore) {
+        bestScore = minEnemyDist + jitter;
+        best = sp;
+      }
+    }
+    return { pos: { ...best.pos }, yaw: best.yaw };
+  }
+
+  addPlayer(
+    playerId: string,
+    sessionId: string,
+    nickname: string,
+    preferredTeam?: TeamId
+  ): { ok: true; player: ServerPlayer } | { ok: false; error: string } {
+    // Check kick cooldown
+    const kickExp = this.kickedSessions.get(sessionId);
+    if (kickExp && kickExp > Date.now()) {
+      const left = Math.ceil((kickExp - Date.now()) / 1000);
+      return {
+        ok: false,
+        error: `Bu odadan atıldınız. ${left} saniye sonra tekrar deneyebilirsiniz.`,
+      };
+    }
+
+    const team = this.chooseAutoTeam(preferredTeam);
+    if (!team) {
+      return { ok: false, error: 'Oda dolu (Maksimum 5v5 / 10 oyuncu).' };
+    }
+
+    const cleanName = (nickname || 'Pilot').trim().slice(0, 18) || 'Pilot';
+    const loadout: Loadout = { ...DEFAULT_LOADOUT };
+    const spawn = this.pickSpawn(team);
+
+    const aliveOnJoin =
+      this.status === 'playing' &&
+      !(this.settings.mode === 'rounds' && this.roundPhase === 'live');
+
+    const player: ServerPlayer = {
+      id: playerId,
+      sessionId,
+      nickname: cleanName,
+      team,
+      isBot: false,
+      loadout,
+      weaponId: loadout.primary,
+      grenades: STARTING_GRENADES,
+      lastGrenadeAt: 0,
+      ammoByWeapon: this.createAmmoMap(loadout),
+      reloadUntil: 0,
+      lastShotAt: 0,
+      pos: spawn.pos,
+      yaw: spawn.yaw,
+      pitch: 0,
+      hp: PLAYER_MAX_HP,
+      maxHp: PLAYER_MAX_HP,
+      alive: aliveOnJoin || this.status !== 'playing',
+      crouching: false,
+      animState: 'idle',
+      respawnAt: 0,
+      spawnedAt: Date.now(),
+      kills: 0,
+      deaths: 0,
+      assists: 0,
+      score: 0,
+      ping: 0,
+      history: [],
+    };
+
+    this.players.set(playerId, player);
+    if (!this.hostId || !this.players.has(this.hostId)) {
+      this.hostId = playerId;
+    }
+
+    this.broadcastRoomState();
+    return { ok: true, player };
+  }
+
+  removePlayer(playerId: string): void {
+    const existed = this.players.delete(playerId);
+    if (!existed) return;
+
+    // Migrate host if the host left
+    if (this.hostId === playerId) {
+      const nextHuman = Array.from(this.players.values()).find((p) => !p.isBot);
+      this.hostId = nextHuman ? nextHuman.id : '';
+    }
+
+    // If no humans remain, stop simulation loop
+    if (this.getHumanCount() === 0) {
+      this.stopLoop();
+      return;
+    }
+
+    this.broadcastRoomState();
+    if (this.status === 'playing' && this.settings.mode === 'rounds') {
+      this.checkRoundWinCondition();
+    }
+  }
+
+  switchTeam(
+    playerId: string,
+    targetTeam: TeamId
+  ): { ok: true } | { ok: false; error: string } {
+    const p = this.players.get(playerId);
+    if (!p) return { ok: false, error: 'Oyuncu bulunamadı.' };
+    if (p.team === targetTeam) return { ok: true };
+    if (this.getTeamCount(targetTeam) >= this.settings.maxPerTeam) {
+      return { ok: false, error: 'Seçilen takım dolu (Maksimum 5 oyuncu).' };
+    }
+
+    p.team = targetTeam;
+    if (this.status === 'playing') {
+      const spawn = this.pickSpawn(targetTeam);
+      p.pos = spawn.pos;
+      p.yaw = spawn.yaw;
+      p.pitch = 0;
+      p.hp = PLAYER_MAX_HP;
+      p.alive = !(this.settings.mode === 'rounds' && this.roundPhase === 'live');
+      p.respawnAt = 0;
+      p.spawnedAt = Date.now();
+      this.sink.emitToPlayer(p.id, 'player:respawn', {
+        pos: p.pos,
+        yaw: p.yaw,
+        hp: p.hp,
+        weaponId: p.weaponId,
+        ammo: p.ammoByWeapon[p.weaponId],
+      });
+    }
+
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  kickPlayer(
+    requesterId: string,
+    targetPlayerId: string
+  ): { ok: true } | { ok: false; error: string } {
+    if (requesterId !== this.hostId) {
+      return { ok: false, error: 'Yalnızca oda kurucusu oyuncu atabilir.' };
+    }
+    if (requesterId === targetPlayerId) {
+      return { ok: false, error: 'Kendinizi odadan atamazsınız.' };
+    }
+    const target = this.players.get(targetPlayerId);
+    if (!target) {
+      return { ok: false, error: 'Oyuncu odada bulunamadı.' };
+    }
+
+    if (target.isBot) {
+      this.players.delete(targetPlayerId);
+      this.broadcastRoomState();
+      return { ok: true };
+    }
+
+    const reason = 'Oda kurucusu tarafından odadan atıldınız.';
+    this.kickedSessions.set(target.sessionId, Date.now() + 30_000);
+    this.players.delete(targetPlayerId);
+
+    this.sink.emitToPlayer(targetPlayerId, 'room:kicked', {
+      roomId: this.roomId,
+      reason,
+    });
+    this.sink.onPlayerKicked?.(this.roomId, targetPlayerId, reason);
+    this.broadcastRoomState();
+
+    if (this.status === 'playing' && this.settings.mode === 'rounds') {
+      this.checkRoundWinCondition();
+    }
+    return { ok: true };
+  }
+
+  addBot(
+    requesterId: string,
+    preferredTeam?: TeamId
+  ): { ok: true; botId: string } | { ok: false; error: string } {
+    if (requesterId !== this.hostId) {
+      return { ok: false, error: 'Yalnızca oda kurucusu bot ekleyebilir.' };
+    }
+    const team = this.chooseAutoTeam(preferredTeam);
+    if (!team) {
+      return { ok: false, error: 'Oda dolu (5v5 sınırına ulaşıldı).' };
+    }
+
+    const botId = `bot_${this.roomId}_${++this.botCounter}`;
+    const name = BOT_NAMES[(this.botCounter - 1) % BOT_NAMES.length];
+    const primary = BOT_PRIMARY_POOL[(this.botCounter - 1) % BOT_PRIMARY_POOL.length];
+    const loadout: Loadout = { primary, secondary: 'gun_a' };
+    const spawn = this.pickSpawn(team);
+
+    const botAI: BotEntity = {
+      id: botId,
+      team,
+      pos: { ...spawn.pos },
+      yaw: spawn.yaw,
+      pitch: 0,
+      alive: true,
+      weaponId: primary,
+      ammo: WEAPONS[primary].magSize,
+      reloadUntil: 0,
+      lastShotAt: 0,
+      animState: 'idle',
+      path: [],
+      strafeDir: 1,
+      strafeSwitchAt: 0,
+      nextDecisionAt: 0,
+    };
+
+    const player: ServerPlayer = {
+      id: botId,
+      sessionId: botId,
+      nickname: name,
+      team,
+      isBot: true,
+      loadout,
+      weaponId: primary,
+      grenades: STARTING_GRENADES,
+      lastGrenadeAt: 0,
+      ammoByWeapon: this.createAmmoMap(loadout),
+      reloadUntil: 0,
+      lastShotAt: 0,
+      pos: botAI.pos,
+      yaw: spawn.yaw,
+      pitch: 0,
+      hp: PLAYER_MAX_HP,
+      maxHp: PLAYER_MAX_HP,
+      alive: true,
+      crouching: false,
+      animState: 'idle',
+      respawnAt: 0,
+      spawnedAt: Date.now(),
+      kills: 0,
+      deaths: 0,
+      assists: 0,
+      score: 0,
+      ping: 0,
+      history: [],
+      botAI,
+    };
+
+    this.players.set(botId, player);
+    this.broadcastRoomState();
+    return { ok: true, botId };
+  }
+
+  removeBot(
+    requesterId: string,
+    botId?: string
+  ): { ok: true } | { ok: false; error: string } {
+    if (requesterId !== this.hostId) {
+      return { ok: false, error: 'Yalnızca oda kurucusu bot kaldırabilir.' };
+    }
+    if (botId) {
+      const p = this.players.get(botId);
+      if (!p || !p.isBot) return { ok: false, error: 'Bot bulunamadı.' };
+      this.players.delete(botId);
+    } else {
+      const lastBot = Array.from(this.players.values())
+        .reverse()
+        .find((p) => p.isBot);
+      if (!lastBot) return { ok: false, error: 'Odada bot yok.' };
+      this.players.delete(lastBot.id);
+    }
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  updateSettings(
+    requesterId: string,
+    patch: Partial<RoomSettings>
+  ): { ok: true } | { ok: false; error: string } {
+    if (requesterId !== this.hostId) {
+      return { ok: false, error: 'Yalnızca oda kurucusu ayarları değiştirebilir.' };
+    }
+    if (this.status === 'playing') {
+      return { ok: false, error: 'Maç devam ederken ayarlar değiştirilemez.' };
+    }
+
+    const modeChanged = patch.mode && patch.mode !== this.settings.mode;
+    if (patch.mode && (patch.mode === 'tdm' || patch.mode === 'domination' || patch.mode === 'rounds')) {
+      this.settings.mode = patch.mode;
+      if (modeChanged && patch.scoreLimit === undefined && patch.timeLimitSec === undefined) {
+        const def = MODE_DEFAULTS[patch.mode];
+        this.settings.scoreLimit = def.scoreLimit;
+        this.settings.timeLimitSec = def.timeLimitSec;
+      }
+    }
+    if (patch.roomName !== undefined) {
+      this.settings.roomName = patch.roomName.trim().slice(0, 32) || this.settings.roomName;
+    }
+    if (patch.mapId && isValidMapId(patch.mapId)) {
+      this.settings.mapId = patch.mapId;
+      this.resetZones();
+    }
+    if (typeof patch.scoreLimit === 'number' && patch.scoreLimit >= 1 && patch.scoreLimit <= 500) {
+      this.settings.scoreLimit = Math.round(patch.scoreLimit);
+    }
+    if (typeof patch.timeLimitSec === 'number' && patch.timeLimitSec >= 30 && patch.timeLimitSec <= 1800) {
+      this.settings.timeLimitSec = Math.round(patch.timeLimitSec);
+    }
+    if (typeof patch.isPublic === 'boolean') {
+      this.settings.isPublic = patch.isPublic;
+    }
+
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  private getBuyWindowInfo(p: ServerPlayer, now = Date.now()): { canBuy: boolean; timeLeftSec: number } {
+    if (this.status !== 'playing') {
+      return { canBuy: true, timeLeftSec: 10 };
+    }
+    if (!p.alive) {
+      return { canBuy: false, timeLeftSec: 0 };
+    }
+    const inSpawnZone = isNearTeamSpawn(p.pos, p.team, this.settings.mapId, BUY_ZONE_RADIUS);
+    if (!inSpawnZone) {
+      return { canBuy: false, timeLeftSec: 0 };
+    }
+    if (this.settings.mode === 'rounds' && this.roundPhase === 'prep') {
+      return { canBuy: true, timeLeftSec: 10 };
+    }
+    const remMs = BUY_WINDOW_MS - (now - p.spawnedAt);
+    if (remMs <= 0) {
+      return { canBuy: false, timeLeftSec: 0 };
+    }
+    return { canBuy: true, timeLeftSec: Math.ceil(remMs / 1000) };
+  }
+
+  updateLoadout(playerId: string, loadout: Partial<Loadout>): boolean {
+    const p = this.players.get(playerId);
+    if (!p) return false;
+
+    if (this.status === 'playing') {
+      const buyInfo = this.getBuyWindowInfo(p);
+      if (!buyInfo.canBuy) {
+        if (!p.isBot) {
+          this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
+            reason: 'Silah seçimi sadece doğuş alanında ve ilk 10 saniye içinde yapılabilir!',
+          });
+        }
+        return false;
+      }
+    }
+
+    let changedSlot: 'primary' | 'secondary' | null = null;
+    if (loadout.primary && isValidWeaponId(loadout.primary) && WEAPONS[loadout.primary].slot === 'primary') {
+      p.loadout.primary = loadout.primary;
+      changedSlot = 'primary';
+    }
+    if (loadout.secondary && isValidWeaponId(loadout.secondary) && WEAPONS[loadout.secondary].slot === 'secondary') {
+      p.loadout.secondary = loadout.secondary;
+      if (!changedSlot) changedSlot = 'secondary';
+    }
+
+    p.weaponId = changedSlot === 'secondary' ? p.loadout.secondary : p.loadout.primary;
+    p.ammoByWeapon = this.createAmmoMap(p.loadout);
+    p.reloadUntil = 0;
+
+    if (!p.isBot) {
+      this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
+        loadout: { ...p.loadout },
+        weaponId: p.weaponId,
+        ammo: p.ammoByWeapon[p.weaponId],
+        immediate: true,
+      });
+    }
+    this.broadcastRoomState();
+    return true;
+  }
+
+  startMatch(requesterId: string): { ok: true } | { ok: false; error: string } {
+    if (requesterId !== this.hostId) {
+      return { ok: false, error: 'Yalnızca oda kurucusu maçı başlatabilir.' };
+    }
+    if (this.players.size < 1) {
+      return { ok: false, error: 'Maç başlatmak için oyuncu gerekli.' };
+    }
+
+    this.status = 'playing';
+    this.scores = { alpha: 0, omega: 0 };
+    this.timeRemainingSec = this.settings.timeLimitSec;
+    this.roundNumber = 1;
+    this.domScoreAccum = 0;
+    this.grenades = [];
+    this.droppedWeapons = [];
+    this.resetZones();
+
+    for (const p of this.players.values()) {
+      p.kills = 0;
+      p.deaths = 0;
+      p.assists = 0;
+      p.score = 0;
+    }
+
+    if (this.settings.mode === 'rounds') {
+      this.startRound(1);
+    } else {
+      this.roundPhase = 'live';
+      this.roundTimerSec = 0;
+      this.spawnAllPlayers();
+    }
+
+    this.sink.emitToRoom(this.roomId, 'match:started', this.getRoomState());
+    this.broadcastRoomState();
+    this.startLoop();
+    return { ok: true };
+  }
+
+  returnToLobby(requesterId: string): { ok: true } | { ok: false; error: string } {
+    if (requesterId !== this.hostId) {
+      return { ok: false, error: 'Yalnızca oda kurucusu lobiye dönebilir.' };
+    }
+    this.stopLoop();
+    this.status = 'lobby';
+    this.scores = { alpha: 0, omega: 0 };
+    this.grenades = [];
+    this.droppedWeapons = [];
+    this.resetZones();
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  private spawnAllPlayers(): void {
+    let alphaIdx = 0;
+    let omegaIdx = 0;
+    for (const p of this.players.values()) {
+      const idx = p.team === 'alpha' ? alphaIdx++ : omegaIdx++;
+      const spawn = this.pickSpawn(p.team, idx);
+      p.pos.x = spawn.pos.x;
+      p.pos.y = spawn.pos.y;
+      p.pos.z = spawn.pos.z;
+      p.yaw = spawn.yaw;
+      p.pitch = 0;
+      p.hp = PLAYER_MAX_HP;
+      p.alive = true;
+      p.crouching = false;
+      p.respawnAt = 0;
+      p.spawnedAt = Date.now();
+      p.weaponId = p.loadout.primary;
+      p.grenades = STARTING_GRENADES;
+      p.ammoByWeapon = this.createAmmoMap(p.loadout);
+      p.reloadUntil = 0;
+      p.animState = 'idle';
+      p.history = [];
+      if (p.botAI) {
+        p.botAI.alive = true;
+        p.botAI.weaponId = p.weaponId;
+        p.botAI.ammo = WEAPONS[p.weaponId].magSize;
+        p.botAI.reloadUntil = 0;
+        p.botAI.path = [];
+        p.botAI.yaw = spawn.yaw;
+        p.botAI.pitch = 0;
+      }
+      if (!p.isBot) {
+        this.sink.emitToPlayer(p.id, 'player:respawn', {
+          pos: { ...p.pos },
+          yaw: p.yaw,
+          hp: p.hp,
+          weaponId: p.weaponId,
+          ammo: p.ammoByWeapon[p.weaponId],
+        });
+      }
+    }
+  }
+
+  private startRound(num: number): void {
+    this.roundNumber = num;
+    this.roundPhase = 'prep';
+    this.roundTimerSec = 3.5;
+    this.timeRemainingSec = this.settings.timeLimitSec;
+    this.grenades = [];
+    this.droppedWeapons = [];
+    this.spawnAllPlayers();
+    this.sink.emitToRoom(this.roomId, 'round:start', {
+      roundNumber: this.roundNumber,
+      prepSec: this.roundTimerSec,
+      scores: { ...this.scores },
+    });
+  }
+
+  handlePlayerMove(playerId: string, input: ClientMoveInput): void {
+    if (this.status !== 'playing') return;
+    const p = this.players.get(playerId);
+    if (!p || p.isBot || !p.alive) return;
+
+    // During rounds prep phase, allow looking/weapon switch but keep player at spawn
+    if (this.settings.mode === 'rounds' && this.roundPhase === 'prep') {
+      p.yaw = Number.isFinite(input.yaw) ? input.yaw : p.yaw;
+      p.pitch = Math.max(-1.5, Math.min(1.5, Number.isFinite(input.pitch) ? input.pitch : 0));
+      p.animState = 'idle';
+      return;
+    }
+
+    // Validate finite numbers and basic anti-teleport clamp
+    const nextPos: Vec3 = {
+      x: Number.isFinite(input.x) ? input.x : p.pos.x,
+      y: Number.isFinite(input.y) ? Math.max(0, Math.min(6, input.y)) : p.pos.y,
+      z: Number.isFinite(input.z) ? input.z : p.pos.z,
+    };
+
+    const dx = nextPos.x - p.pos.x;
+    const dz = nextPos.z - p.pos.z;
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    if (dist > 4.5) {
+      // Soft clamp unusually large jumps
+      nextPos.x = p.pos.x + (dx / dist) * 4.5;
+      nextPos.z = p.pos.z + (dz / dist) * 4.5;
+    }
+
+    resolvePlayerCollision(nextPos, !!input.crouching, undefined, this.settings.mapId);
+    p.pos = nextPos;
+    p.yaw = Number.isFinite(input.yaw) ? input.yaw : p.yaw;
+    p.pitch = Math.max(-1.52, Math.min(1.52, Number.isFinite(input.pitch) ? input.pitch : 0));
+    p.crouching = !!input.crouching;
+
+    if (
+      isValidWeaponId(input.weaponId) &&
+      (input.weaponId === p.loadout.primary || input.weaponId === p.loadout.secondary)
+    ) {
+      if (p.weaponId !== input.weaponId) {
+        p.weaponId = input.weaponId;
+        p.reloadUntil = 0;
+        if (p.ammoByWeapon[p.weaponId] === undefined) {
+          p.ammoByWeapon[p.weaponId] = WEAPONS[p.weaponId].magSize;
+        }
+      }
+    }
+
+    p.animState = input.animState || 'idle';
+
+    // Record lag compensation history (keep last 300ms)
+    const now = Date.now();
+    p.history.push({
+      time: now,
+      x: p.pos.x,
+      y: p.pos.y,
+      z: p.pos.z,
+      crouching: p.crouching,
+    });
+    while (p.history.length > 12 || (p.history.length > 1 && now - p.history[0].time > 320)) {
+      p.history.shift();
+    }
+  }
+
+  handlePlayerReload(playerId: string): void {
+    if (this.status !== 'playing') return;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive || p.isBot) return;
+    const weapon = WEAPONS[p.weaponId];
+    const currentAmmo = p.ammoByWeapon[p.weaponId] ?? weapon.magSize;
+    if (currentAmmo >= weapon.magSize) return;
+    const now = Date.now();
+    if (p.reloadUntil > now) return;
+    p.reloadUntil = now + weapon.reloadTimeSec * 1000;
+    p.animState = 'reload';
+  }
+
+  handlePlayerThrowGrenade(playerId: string, input: ClientThrowGrenadeInput): boolean {
+    if (this.status !== 'playing') return false;
+    if (this.settings.mode === 'rounds' && this.roundPhase !== 'live') return false;
+
+    const p = this.players.get(playerId);
+    if (!p || !p.alive || p.isBot) return false;
+    if (p.grenades <= 0) return false;
+
+    const now = Date.now();
+    if (now - p.lastGrenadeAt < 650) return false;
+
+    const dir = input?.dir;
+    if (!dir || !Number.isFinite(dir.x) || !Number.isFinite(dir.y) || !Number.isFinite(dir.z)) {
+      return false;
+    }
+    const len = Math.sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z) || 1;
+    const nx = dir.x / len;
+    const ny = dir.y / len;
+    const nz = dir.z / len;
+
+    p.grenades -= 1;
+    p.lastGrenadeAt = now;
+
+    const eyeH = p.crouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
+    const speed = 22.5;
+    const g: ServerGrenade = {
+      id: `g_${++this.grenadeCounter}`,
+      ownerId: p.id,
+      team: p.team,
+      pos: {
+        x: p.pos.x + nx * 0.55,
+        y: p.pos.y + eyeH - 0.1,
+        z: p.pos.z + nz * 0.55,
+      },
+      vel: {
+        x: nx * speed,
+        y: ny * speed + 3.4,
+        z: nz * speed,
+      },
+      createdAt: now,
+      explodeAt: now + GRENADE_FUSE_SEC * 1000,
+      fuseSec: GRENADE_FUSE_SEC,
+    };
+    this.grenades.push(g);
+    this.sink.emitToRoom(this.roomId, 'combat:grenadeThrown', {
+      id: g.id,
+      shooterId: p.id,
+      team: p.team,
+      pos: { ...g.pos },
+    });
+    return true;
+  }
+
+  private spawnDroppedWeapon(weaponId: WeaponId, ammo: number, pos: Vec3, yaw: number): void {
+    const def = WEAPONS[weaponId];
+    const clampedAmmo = Math.max(0, Math.min(def.magSize, Math.round(ammo)));
+    this.droppedWeapons.push({
+      id: `dw_${++this.dropCounter}`,
+      weaponId,
+      ammo: clampedAmmo,
+      pos: { x: pos.x, y: 0, z: pos.z },
+      yaw,
+      ttlSec: DROPPED_WEAPON_TTL_SEC,
+    });
+  }
+
+  handlePlayerPickupWeapon(playerId: string): boolean {
+    if (this.status !== 'playing') return false;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive || p.isBot) return false;
+
+    // Find closest dropped weapon within PICKUP_RADIUS
+    let bestIdx = -1;
+    let bestDistSq = PICKUP_RADIUS * PICKUP_RADIUS;
+    for (let i = 0; i < this.droppedWeapons.length; i++) {
+      const dw = this.droppedWeapons[i];
+      const dx = dw.pos.x - p.pos.x;
+      const dz = dw.pos.z - p.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx === -1) return false;
+
+    const picked = this.droppedWeapons.splice(bestIdx, 1)[0];
+    const slot = WEAPONS[picked.weaponId].slot;
+    const oldWeaponId = p.loadout[slot];
+    const oldAmmo = p.ammoByWeapon[oldWeaponId] ?? WEAPONS[oldWeaponId].magSize;
+
+    // Drop the player's previous weapon in that slot onto the ground for 15s (with its exact ammo!)
+    this.spawnDroppedWeapon(oldWeaponId, oldAmmo, p.pos, p.yaw);
+
+    // Equip the picked-up weapon with its exact preserved remaining ammo
+    p.loadout[slot] = picked.weaponId;
+    p.weaponId = picked.weaponId;
+    p.ammoByWeapon[picked.weaponId] = picked.ammo;
+    p.reloadUntil = 0;
+
+    this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
+      loadout: { ...p.loadout },
+      weaponId: p.weaponId,
+      ammo: picked.ammo,
+      immediate: true,
+    });
+    this.broadcastRoomState();
+    return true;
+  }
+
+  private stepDroppedWeapons(dt: number): void {
+    for (let i = this.droppedWeapons.length - 1; i >= 0; i--) {
+      this.droppedWeapons[i].ttlSec -= dt;
+      if (this.droppedWeapons[i].ttlSec <= 0) {
+        this.droppedWeapons.splice(i, 1);
+      }
+    }
+  }
+
+  private stepGrenades(dt: number, now: number): void {
+    if (this.grenades.length === 0) return;
+    const map = getMap(this.settings.mapId);
+    const colliders = map.colliders;
+    const r = 0.18;
+
+    for (let i = this.grenades.length - 1; i >= 0; i--) {
+      const g = this.grenades[i];
+      g.vel.y -= 21 * dt;
+
+      const prevX = g.pos.x;
+      const prevZ = g.pos.z;
+
+      g.pos.x += g.vel.x * dt;
+      g.pos.y += g.vel.y * dt;
+      g.pos.z += g.vel.z * dt;
+
+      // Floor bounce
+      if (g.pos.y < r) {
+        g.pos.y = r;
+        if (Math.abs(g.vel.y) > 1.2) {
+          g.vel.y = -g.vel.y * 0.45;
+        } else {
+          g.vel.y = 0;
+        }
+        g.vel.x *= 0.72;
+        g.vel.z *= 0.72;
+      }
+
+      // Arena perimeter bounce
+      if (g.pos.x < -map.arenaHalfX + r) {
+        g.pos.x = -map.arenaHalfX + r;
+        g.vel.x = Math.abs(g.vel.x) * 0.55;
+      } else if (g.pos.x > map.arenaHalfX - r) {
+        g.pos.x = map.arenaHalfX - r;
+        g.vel.x = -Math.abs(g.vel.x) * 0.55;
+      }
+      if (g.pos.z < -map.arenaHalfZ + r) {
+        g.pos.z = -map.arenaHalfZ + r;
+        g.vel.z = Math.abs(g.vel.z) * 0.55;
+      } else if (g.pos.z > map.arenaHalfZ - r) {
+        g.pos.z = map.arenaHalfZ - r;
+        g.vel.z = -Math.abs(g.vel.z) * 0.55;
+      }
+
+      // Bounce off map walls & props
+      for (let c = 0; c < colliders.length; c++) {
+        const b = colliders[c];
+        if (b.kind === 'wall') continue;
+        if (g.pos.y + r < b.minY || g.pos.y - r > b.maxY) continue;
+        if (
+          g.pos.x + r > b.minX &&
+          g.pos.x - r < b.maxX &&
+          g.pos.z + r > b.minZ &&
+          g.pos.z - r < b.maxZ
+        ) {
+          // Reflect along axis of entry
+          const wasOutX = prevX + r <= b.minX || prevX - r >= b.maxX;
+          const wasOutZ = prevZ + r <= b.minZ || prevZ - r >= b.maxZ;
+          if (wasOutX && !wasOutZ) {
+            g.pos.x = prevX < b.minX ? b.minX - r : b.maxX + r;
+            g.vel.x = -g.vel.x * 0.52;
+          } else if (wasOutZ && !wasOutX) {
+            g.pos.z = prevZ < b.minZ ? b.minZ - r : b.maxZ + r;
+            g.vel.z = -g.vel.z * 0.52;
+          } else {
+            g.pos.y = b.maxY + r;
+            g.vel.y = Math.abs(g.vel.y) * 0.45;
+          }
+        }
+      }
+
+      // Fuse countdown using simulated dt so deterministic tests work cleanly
+      g.fuseSec -= dt;
+      if (g.fuseSec <= 0 || now >= g.explodeAt) {
+        this.detonateGrenade(g);
+        this.grenades.splice(i, 1);
+      }
+    }
+  }
+
+  private detonateGrenade(g: ServerGrenade): void {
+    const blastPayload: GrenadeExplodeBroadcast = {
+      id: g.id,
+      team: g.team,
+      pos: { ...g.pos },
+      radius: GRENADE_RADIUS,
+    };
+    this.sink.emitToRoom(this.roomId, 'combat:grenadeExplode', blastPayload);
+
+    const owner = this.players.get(g.ownerId);
+    const blastOrigin: Vec3 = { x: g.pos.x, y: g.pos.y + 0.35, z: g.pos.z };
+
+    for (const victim of this.players.values()) {
+      if (!victim.alive) continue;
+      const isSelf = victim.id === g.ownerId;
+      // No friendly fire on teammates
+      if (victim.team === g.team && !isSelf) continue;
+
+      const targetCenter: Vec3 = {
+        x: victim.pos.x,
+        y: victim.pos.y + 1.0,
+        z: victim.pos.z,
+      };
+      const dx = targetCenter.x - blastOrigin.x;
+      const dy = targetCenter.y - blastOrigin.y;
+      const dz = targetCenter.z - blastOrigin.z;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (dist > GRENADE_RADIUS) continue;
+
+      // Wall occlusion prevents blasting through thick walls
+      if (!hasLineOfSight(blastOrigin, targetCenter, this.settings.mapId)) {
+        continue;
+      }
+
+      const falloff =
+        dist <= 2.2
+          ? 1.0
+          : Math.max(0.18, 1 - (dist - 2.2) / (GRENADE_RADIUS - 2.2));
+      let dmg = Math.round(GRENADE_MAX_DAMAGE * falloff);
+      if (isSelf) dmg = Math.round(dmg * 0.45);
+      if (dmg <= 0) continue;
+
+      victim.hp = Math.max(0, victim.hp - dmg);
+      const killed = victim.hp <= 0;
+
+      if (owner && !owner.isBot && !isSelf) {
+        const confirm: HitConfirmPayload = {
+          targetId: victim.id,
+          damage: dmg,
+          headshot: false,
+          killed,
+          remainingHp: victim.hp,
+        };
+        this.sink.emitToPlayer(owner.id, 'combat:hitConfirm', confirm);
+      }
+
+      if (!victim.isBot) {
+        const dmgPayload: DamageTakenPayload = {
+          attackerId: g.ownerId,
+          attackerPos: { ...g.pos },
+          damage: dmg,
+          headshot: false,
+          hp: victim.hp,
+        };
+        this.sink.emitToPlayer(victim.id, 'combat:damage', dmgPayload);
+      }
+
+      if (killed && owner) {
+        this.handleKill(owner, victim, 'grenade', false);
+      }
+    }
+  }
+
+  private getLagCompensatedPos(target: ServerPlayer, rewindMs: number): { pos: Vec3; crouching: boolean } {
+    if (target.isBot || target.history.length === 0 || rewindMs <= 0) {
+      return { pos: target.pos, crouching: target.crouching };
+    }
+    const targetTime = Date.now() - Math.min(220, rewindMs);
+    for (let i = target.history.length - 1; i >= 0; i--) {
+      const sample = target.history[i];
+      if (sample.time <= targetTime) {
+        return {
+          pos: { x: sample.x, y: sample.y, z: sample.z },
+          crouching: sample.crouching,
+        };
+      }
+    }
+    const oldest = target.history[0];
+    return {
+      pos: { x: oldest.x, y: oldest.y, z: oldest.z },
+      crouching: oldest.crouching,
+    };
+  }
+
+  handlePlayerShoot(playerId: string, input: ClientShootInput): void {
+    if (this.status !== 'playing') return;
+    if (this.settings.mode === 'rounds' && this.roundPhase !== 'live') return;
+
+    const shooter = this.players.get(playerId);
+    if (!shooter || !shooter.alive || shooter.isBot) return;
+
+    const now = Date.now();
+    if (shooter.reloadUntil > now) return;
+
+    const weaponId =
+      isValidWeaponId(input.weaponId) &&
+      (input.weaponId === shooter.loadout.primary || input.weaponId === shooter.loadout.secondary)
+        ? input.weaponId
+        : shooter.weaponId;
+    shooter.weaponId = weaponId;
+    const weapon = WEAPONS[weaponId];
+
+    // Finish pending reload if expired
+    if (shooter.reloadUntil > 0 && shooter.reloadUntil <= now) {
+      shooter.ammoByWeapon[weaponId] = weapon.magSize;
+      shooter.reloadUntil = 0;
+    }
+
+    const minIntervalMs = (60_000 / weapon.fireRateRpm) * 0.85;
+    if (now - shooter.lastShotAt < minIntervalMs) return;
+
+    const ammo = shooter.ammoByWeapon[weaponId] ?? weapon.magSize;
+    if (ammo <= 0) return;
+
+    shooter.ammoByWeapon[weaponId] = ammo - 1;
+    shooter.lastShotAt = now;
+
+    // Server-anchored eye origin (small allowance toward client origin for peeking smoothness)
+    const eyeH = shooter.crouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
+    const serverOrigin: Vec3 = {
+      x: shooter.pos.x,
+      y: shooter.pos.y + eyeH,
+      z: shooter.pos.z,
+    };
+
+    const rewindMs = Math.min(200, Math.max(0, shooter.ping * 0.5));
+    const targets: CombatTarget[] = [];
+    for (const other of this.players.values()) {
+      const comp = this.getLagCompensatedPos(other, rewindMs);
+      targets.push({
+        id: other.id,
+        team: other.team,
+        alive: other.alive,
+        crouching: comp.crouching,
+        pos: comp.pos,
+      });
+    }
+
+    const res = resolveAuthoritativeShot(
+      shooter.id,
+      shooter.team,
+      serverOrigin,
+      input.dir,
+      weapon,
+      !!input.ads,
+      targets,
+      0,
+      this.settings.mapId
+    );
+
+    this.applyShotResults(shooter, serverOrigin, weaponId, res);
+  }
+
+  private applyShotResults(
+    shooter: ServerPlayer,
+    origin: Vec3,
+    weaponId: WeaponId,
+    res: ReturnType<typeof resolveAuthoritativeShot>
+  ): void {
+    // Broadcast tracers to all players (cap shotgun broadcast to 4 representative tracers for bandwidth)
+    const step = res.pellets.length > 4 ? 2 : 1;
+    for (let i = 0; i < res.pellets.length; i += step) {
+      const pel = res.pellets[i];
+      const shotMsg: ShotBroadcast = {
+        shooterId: shooter.id,
+        team: shooter.team,
+        weaponId,
+        origin,
+        hitPoint: pel.hitPoint,
+        hitPlayerId: pel.hitPlayerId,
+        headshot: pel.headshot,
+      };
+      this.sink.emitToRoom(this.roomId, 'combat:shot', shotMsg);
+    }
+
+    // Apply aggregated damage per victim
+    for (const [victimId, dmgInfo] of res.damageByTarget.entries()) {
+      const victim = this.players.get(victimId);
+      if (!victim || !victim.alive) continue;
+
+      victim.hp = Math.max(0, victim.hp - dmgInfo.damage);
+      const killed = victim.hp <= 0;
+
+      if (!shooter.isBot) {
+        const confirm: HitConfirmPayload = {
+          targetId: victim.id,
+          damage: dmgInfo.damage,
+          headshot: dmgInfo.headshot,
+          killed,
+          remainingHp: victim.hp,
+        };
+        this.sink.emitToPlayer(shooter.id, 'combat:hitConfirm', confirm);
+      }
+
+      if (!victim.isBot) {
+        const dmgPayload: DamageTakenPayload = {
+          attackerId: shooter.id,
+          attackerPos: { ...shooter.pos },
+          damage: dmgInfo.damage,
+          headshot: dmgInfo.headshot,
+          hp: victim.hp,
+        };
+        this.sink.emitToPlayer(victim.id, 'combat:damage', dmgPayload);
+      }
+
+      if (killed) {
+        this.handleKill(shooter, victim, weaponId, dmgInfo.headshot);
+      }
+    }
+  }
+
+  private handleKill(
+    killer: ServerPlayer,
+    victim: ServerPlayer,
+    weaponId: KillWeaponId,
+    headshot: boolean
+  ): void {
+    victim.alive = false;
+    victim.hp = 0;
+    victim.deaths += 1;
+    victim.animState = 'death';
+    if (victim.botAI) {
+      victim.botAI.alive = false;
+    }
+
+    // Drop victim's active weapon with its exact remaining ammo for 15 seconds
+    const droppedAmmo = victim.botAI
+      ? victim.botAI.ammo
+      : victim.ammoByWeapon[victim.weaponId] ?? WEAPONS[victim.weaponId].magSize;
+    this.spawnDroppedWeapon(victim.weaponId, droppedAmmo, victim.pos, victim.yaw);
+
+    killer.kills += 1;
+    killer.score += headshot ? 125 : 100;
+
+    if (this.settings.mode !== 'rounds') {
+      victim.respawnAt = Date.now() + 4000;
+    } else {
+      victim.respawnAt = 0;
+    }
+
+    const entry: KillFeedEntry = {
+      id: `k_${++this.killCounter}`,
+      killerId: killer.id,
+      killerName: killer.nickname,
+      killerTeam: killer.team,
+      victimId: victim.id,
+      victimName: victim.nickname,
+      victimTeam: victim.team,
+      weaponId,
+      headshot,
+      timestamp: Date.now(),
+    };
+    this.sink.emitToRoom(this.roomId, 'combat:kill', entry);
+
+    if (this.settings.mode === 'tdm') {
+      this.scores[killer.team] += 1;
+      if (this.scores[killer.team] >= this.settings.scoreLimit) {
+        this.finishMatch(
+          killer.team,
+          `${killer.team === 'alpha' ? 'ALPHA' : 'OMEGA'} takımı ${this.settings.scoreLimit} öldürmeye ulaştı!`
+        );
+      }
+    } else if (this.settings.mode === 'rounds') {
+      this.checkRoundWinCondition();
+    }
+  }
+
+  private checkRoundWinCondition(): void {
+    if (this.status !== 'playing' || this.settings.mode !== 'rounds' || this.roundPhase !== 'live') {
+      return;
+    }
+    let alphaAlive = 0;
+    let omegaAlive = 0;
+    let alphaTotal = 0;
+    let omegaTotal = 0;
+    for (const p of this.players.values()) {
+      if (p.team === 'alpha') {
+        alphaTotal++;
+        if (p.alive) alphaAlive++;
+      } else {
+        omegaTotal++;
+        if (p.alive) omegaAlive++;
+      }
+    }
+
+    if (alphaTotal > 0 && omegaTotal > 0) {
+      if (alphaAlive === 0 && omegaAlive === 0) {
+        this.endRound('draw', 'İki takım da aynı anda elendi.');
+      } else if (omegaAlive === 0) {
+        this.endRound('alpha', 'Alpha takımı tüm rakipleri eledi!');
+      } else if (alphaAlive === 0) {
+        this.endRound('omega', 'Omega takımı tüm rakipleri eledi!');
+      }
+    }
+  }
+
+  private endRound(winner: TeamId | 'draw', reason: string): void {
+    if (this.roundPhase === 'round_end') return;
+    this.roundPhase = 'round_end';
+    this.roundTimerSec = 3.5;
+
+    if (winner !== 'draw') {
+      this.scores[winner] += 1;
+    }
+
+    const payload: RoundEndPayload = {
+      winner,
+      roundNumber: this.roundNumber,
+      reason,
+      scores: { ...this.scores },
+    };
+    this.sink.emitToRoom(this.roomId, 'round:end', payload);
+
+    if (winner !== 'draw' && this.scores[winner] >= this.settings.scoreLimit) {
+      this.finishMatch(
+        winner,
+        `${winner === 'alpha' ? 'ALPHA' : 'OMEGA'} takımı ${this.settings.scoreLimit} tur kazanarak galip geldi!`
+      );
+    }
+  }
+
+  private finishMatch(winner: TeamId | 'draw', reason: string): void {
+    this.status = 'ended';
+    this.stopLoop();
+
+    const payload: MatchEndPayload = {
+      winner,
+      mode: this.settings.mode,
+      scores: { ...this.scores },
+      players: this.getLobbyPlayers(),
+      reason,
+    };
+    this.sink.emitToRoom(this.roomId, 'match:ended', payload);
+    this.broadcastRoomState();
+  }
+
+  private startLoop(): void {
+    this.stopLoop();
+    this.lastTickAt = Date.now();
+    this.tickHandle = setInterval(() => this.tick(), 50); // 20 Hz
+  }
+
+  stopLoop(): void {
+    if (this.tickHandle) {
+      clearInterval(this.tickHandle);
+      this.tickHandle = null;
+    }
+  }
+
+  /** Exposed publicly for deterministic automated testing */
+  tick(customDtSec?: number): void {
+    if (this.status !== 'playing') return;
+
+    const now = Date.now();
+    const dt = customDtSec ?? Math.min(0.15, (now - this.lastTickAt) / 1000);
+    this.lastTickAt = now;
+
+    // 1. Finish expired reloads & handle TDM/Domination respawns
+    for (const p of this.players.values()) {
+      if (p.reloadUntil > 0 && p.reloadUntil <= now) {
+        p.ammoByWeapon[p.weaponId] = WEAPONS[p.weaponId].magSize;
+        p.reloadUntil = 0;
+      }
+
+      if (!p.alive && p.respawnAt > 0 && now >= p.respawnAt) {
+        const spawn = this.pickSpawn(p.team);
+        p.pos.x = spawn.pos.x;
+        p.pos.y = spawn.pos.y;
+        p.pos.z = spawn.pos.z;
+        p.yaw = spawn.yaw;
+        p.pitch = 0;
+        p.hp = PLAYER_MAX_HP;
+        p.alive = true;
+        p.crouching = false;
+        p.respawnAt = 0;
+        p.spawnedAt = now;
+        p.weaponId = p.loadout.primary;
+        p.grenades = STARTING_GRENADES;
+        p.ammoByWeapon = this.createAmmoMap(p.loadout);
+        p.reloadUntil = 0;
+        p.animState = 'idle';
+        if (p.botAI) {
+          p.botAI.alive = true;
+          p.botAI.weaponId = p.weaponId;
+          p.botAI.ammo = WEAPONS[p.weaponId].magSize;
+          p.botAI.reloadUntil = 0;
+          p.botAI.path = [];
+        }
+        if (!p.isBot) {
+          this.sink.emitToPlayer(p.id, 'player:respawn', {
+            pos: { ...p.pos },
+            yaw: p.yaw,
+            hp: p.hp,
+            weaponId: p.weaponId,
+            ammo: p.ammoByWeapon[p.weaponId],
+          });
+        }
+      }
+    }
+
+    // 2. Step Active Grenades & Dropped Weapons
+    this.stepGrenades(dt, now);
+    this.stepDroppedWeapons(dt);
+
+    // 3. Step AI Bots
+    const canCombat = this.settings.mode !== 'rounds' || this.roundPhase === 'live';
+    const perception = Array.from(this.players.values()).map((p) => ({
+      id: p.id,
+      team: p.team,
+      pos: p.pos,
+      alive: p.alive,
+      crouching: p.crouching,
+    }));
+
+    for (const p of this.players.values()) {
+      if (!p.isBot || !p.botAI) continue;
+      stepBotAI(
+        p.botAI,
+        dt,
+        now,
+        this.settings.mode,
+        this.zones,
+        perception,
+        canCombat,
+        (bot, origin, dir) => {
+          const weapon = WEAPONS[bot.weaponId];
+          const targets: CombatTarget[] = Array.from(this.players.values()).map((t) => ({
+            id: t.id,
+            team: t.team,
+            alive: t.alive,
+            crouching: t.crouching,
+            pos: t.pos,
+          }));
+          // Bots have slight human-like aim inaccuracy (0.048 rad)
+          const res = resolveAuthoritativeShot(
+            p.id,
+            p.team,
+            origin,
+            dir,
+            weapon,
+            false,
+            targets,
+            0.048,
+            this.settings.mapId
+          );
+          this.applyShotResults(p, origin, bot.weaponId, res);
+        },
+        this.settings.mapId
+      );
+      p.yaw = p.botAI.yaw;
+      p.pitch = p.botAI.pitch;
+      p.animState = p.botAI.animState;
+    }
+
+    // 3. Mode-specific timers & scoring
+    if (this.settings.mode === 'domination') {
+      this.stepDomination(dt);
+    }
+
+    if (this.settings.mode === 'rounds') {
+      if (this.roundPhase === 'prep') {
+        this.roundTimerSec -= dt;
+        if (this.roundTimerSec <= 0) {
+          this.roundPhase = 'live';
+          this.roundTimerSec = 0;
+          // Start the 10-second buy countdown when the round goes live
+          for (const pl of this.players.values()) {
+            pl.spawnedAt = now;
+          }
+          this.sink.emitToRoom(this.roomId, 'round:live', {
+            roundNumber: this.roundNumber,
+          });
+        }
+      } else if (this.roundPhase === 'live') {
+        this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+        if (this.timeRemainingSec <= 0) {
+          let aAlive = 0;
+          let oAlive = 0;
+          for (const p of this.players.values()) {
+            if (!p.alive) continue;
+            if (p.team === 'alpha') aAlive++;
+            else oAlive++;
+          }
+          if (aAlive > oAlive) this.endRound('alpha', 'Süre doldu — Alpha daha fazla oyuncuyla ayakta!');
+          else if (oAlive > aAlive) this.endRound('omega', 'Süre doldu — Omega daha fazla oyuncuyla ayakta!');
+          else this.endRound('draw', 'Süre doldu — Beraberlik!');
+        }
+      } else if (this.roundPhase === 'round_end') {
+        this.roundTimerSec -= dt;
+        if (this.roundTimerSec <= 0 && this.status === 'playing') {
+          this.startRound(this.roundNumber + 1);
+        }
+      }
+    } else {
+      // TDM & Domination match countdown
+      this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+      if (this.timeRemainingSec <= 0 && this.status === 'playing') {
+        const winner: TeamId | 'draw' =
+          this.scores.alpha > this.scores.omega
+            ? 'alpha'
+            : this.scores.omega > this.scores.alpha
+            ? 'omega'
+            : 'draw';
+        this.finishMatch(winner, 'Maç süresi doldu!');
+        return;
+      }
+    }
+
+    // 4. Broadcast Snapshot
+    if (this.status === 'playing') {
+      this.sink.emitToRoom(this.roomId, 'game:snapshot', this.buildSnapshot(now));
+    }
+  }
+
+  private stepDomination(dt: number): void {
+    const mapZones = getMap(this.settings.mapId).captureZones;
+    for (let i = 0; i < mapZones.length; i++) {
+      const def = mapZones[i];
+      const z = this.zones[i];
+      let alphaIn = 0;
+      let omegaIn = 0;
+
+      for (const p of this.players.values()) {
+        if (!p.alive) continue;
+        const dx = p.pos.x - def.position.x;
+        const dz = p.pos.z - def.position.z;
+        if (dx * dx + dz * dz <= def.radius * def.radius) {
+          if (p.team === 'alpha') alphaIn++;
+          else omegaIn++;
+        }
+      }
+
+      z.contested = alphaIn > 0 && omegaIn > 0;
+      if (!z.contested && (alphaIn > 0 || omegaIn > 0)) {
+        const rate = 24 * Math.min(3, Math.max(alphaIn, omegaIn)) * dt;
+        if (alphaIn > 0) {
+          z.progress = Math.min(100, z.progress + rate);
+          if (z.progress >= 100 && z.owner !== 'alpha') {
+            z.owner = 'alpha';
+            for (const p of this.players.values()) {
+              if (p.alive && p.team === 'alpha') {
+                const dx = p.pos.x - def.position.x;
+                const dz = p.pos.z - def.position.z;
+                if (dx * dx + dz * dz <= def.radius * def.radius) p.score += 150;
+              }
+            }
+          }
+        } else if (omegaIn > 0) {
+          z.progress = Math.max(-100, z.progress - rate);
+          if (z.progress <= -100 && z.owner !== 'omega') {
+            z.owner = 'omega';
+            for (const p of this.players.values()) {
+              if (p.alive && p.team === 'omega') {
+                const dx = p.pos.x - def.position.x;
+                const dz = p.pos.z - def.position.z;
+                if (dx * dx + dz * dz <= def.radius * def.radius) p.score += 150;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Award points every 1.0s per owned zone
+    this.domScoreAccum += dt;
+    if (this.domScoreAccum >= 1.0) {
+      const ticks = Math.floor(this.domScoreAccum);
+      this.domScoreAccum -= ticks;
+      for (const z of this.zones) {
+        if (z.owner === 'alpha') this.scores.alpha += ticks;
+        else if (z.owner === 'omega') this.scores.omega += ticks;
+      }
+
+      if (this.scores.alpha >= this.settings.scoreLimit) {
+        this.finishMatch('alpha', `ALPHA takımı ${this.settings.scoreLimit} bölge puanına ulaştı!`);
+      } else if (this.scores.omega >= this.settings.scoreLimit) {
+        this.finishMatch('omega', `OMEGA takımı ${this.settings.scoreLimit} bölge puanına ulaştı!`);
+      }
+    }
+  }
+
+  private buildSnapshot(now: number): GameSnapshot {
+    const players: PlayerNetState[] = [];
+    for (const p of this.players.values()) {
+      const buyInfo = this.getBuyWindowInfo(p, now);
+      players.push({
+        id: p.id,
+        nickname: p.nickname,
+        team: p.team,
+        isBot: p.isBot,
+        x: Math.round(p.pos.x * 100) / 100,
+        y: Math.round(p.pos.y * 100) / 100,
+        z: Math.round(p.pos.z * 100) / 100,
+        yaw: Math.round(p.yaw * 1000) / 1000,
+        pitch: Math.round(p.pitch * 1000) / 1000,
+        hp: p.hp,
+        maxHp: p.maxHp,
+        alive: p.alive,
+        crouching: p.crouching,
+        weaponId: p.weaponId,
+        grenades: p.grenades,
+        canBuyWeapon: buyInfo.canBuy,
+        buyTimeLeftSec: buyInfo.timeLeftSec,
+        animState: p.animState,
+        respawnSec: !p.alive && p.respawnAt > now ? Math.ceil((p.respawnAt - now) / 1000) : 0,
+        kills: p.kills,
+        deaths: p.deaths,
+        score: p.score,
+      });
+    }
+
+    const grenades: GrenadeNetState[] = this.grenades.map((g) => ({
+      id: g.id,
+      team: g.team,
+      x: Math.round(g.pos.x * 100) / 100,
+      y: Math.round(g.pos.y * 100) / 100,
+      z: Math.round(g.pos.z * 100) / 100,
+      fuseRatio: Math.max(0, Math.min(1, 1 - g.fuseSec / GRENADE_FUSE_SEC)),
+    }));
+
+    const droppedWeapons: DroppedWeaponNetState[] = this.droppedWeapons.map((dw) => ({
+      id: dw.id,
+      weaponId: dw.weaponId,
+      ammo: dw.ammo,
+      x: Math.round(dw.pos.x * 100) / 100,
+      y: Math.round(dw.pos.y * 100) / 100,
+      z: Math.round(dw.pos.z * 100) / 100,
+      yaw: Math.round(dw.yaw * 100) / 100,
+      ttlSec: Math.max(0, Math.ceil(dw.ttlSec)),
+    }));
+
+    return {
+      serverTime: now,
+      status: this.status,
+      mode: this.settings.mode,
+      mapId: this.settings.mapId,
+      scores: { ...this.scores },
+      timeRemainingSec: Math.ceil(this.timeRemainingSec),
+      roundNumber: this.roundNumber,
+      roundPhase: this.roundPhase,
+      roundTimerSec: Math.ceil(this.roundTimerSec),
+      zones: this.zones.map((z) => ({ ...z })),
+      players,
+      grenades,
+      droppedWeapons,
+    };
+  }
+
+  getLobbyPlayers(): PlayerLobbyInfo[] {
+    return Array.from(this.players.values()).map((p) => ({
+      id: p.id,
+      nickname: p.nickname,
+      team: p.team,
+      isHost: p.id === this.hostId,
+      isBot: p.isBot,
+      loadout: { ...p.loadout },
+      kills: p.kills,
+      deaths: p.deaths,
+      assists: p.assists,
+      score: p.score,
+      ping: p.ping,
+    }));
+  }
+
+  getRoomState(): RoomStatePayload {
+    return {
+      roomId: this.roomId,
+      hostId: this.hostId,
+      status: this.status,
+      settings: { ...this.settings },
+      players: this.getLobbyPlayers(),
+      scores: { ...this.scores },
+      timeRemainingSec: Math.ceil(this.timeRemainingSec),
+      roundNumber: this.roundNumber,
+      roundPhase: this.roundPhase,
+      roundTimerSec: Math.ceil(this.roundTimerSec),
+      zones: this.zones.map((z) => ({ ...z })),
+    };
+  }
+
+  broadcastRoomState(): void {
+    this.sink.emitToRoom(this.roomId, 'room:state', this.getRoomState());
+  }
+
+  setPlayerPing(playerId: string, pingMs: number): void {
+    const p = this.players.get(playerId);
+    if (p) p.ping = Math.max(0, Math.min(999, Math.round(pingMs)));
+  }
+}
