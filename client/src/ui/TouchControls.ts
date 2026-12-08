@@ -84,6 +84,10 @@ export class TouchControls {
   private lastLookY = 0;
 
   private firePointerId: number | null = null;
+  private fireStartX = 0;
+  private fireStartY = 0;
+  private fireLastX = 0;
+  private fireLastY = 0;
 
   // Editor drag state
   private dragId: ControlId | null = null;
@@ -388,7 +392,7 @@ export class TouchControls {
       joyEl.addEventListener('pointercancel', resetJoy);
     }
 
-    // 3. Fire button (hold or tap)
+    // 3. Fire button (hold or tap + drag-to-aim while firing to track moving enemies!)
     const fireEl = this.controlEls.get('fire');
     if (fireEl) {
       fireEl.addEventListener('pointerdown', (e) => {
@@ -396,14 +400,35 @@ export class TouchControls {
         e.preventDefault();
         e.stopPropagation();
         this.firePointerId = e.pointerId;
+        this.fireStartX = e.clientX;
+        this.fireStartY = e.clientY;
+        this.fireLastX = e.clientX;
+        this.fireLastY = e.clientY;
         fireEl.classList.add('pressed');
         fireEl.setPointerCapture?.(e.pointerId);
         this.controller.setTouchFire(true);
+      });
+      fireEl.addEventListener('pointermove', (e) => {
+        if (this.editMode || this.firePointerId !== e.pointerId) return;
+        e.preventDefault();
+        const dx = e.clientX - this.fireLastX;
+        const dy = e.clientY - this.fireLastY;
+        this.fireLastX = e.clientX;
+        this.fireLastY = e.clientY;
+        this.controller.applyLookDelta(dx * 1.85, dy * 1.85);
+
+        // Subtle floating visual feedback toward thumb while tracking
+        const cfg = this.layout.controls.fire;
+        const offX = Math.max(-22, Math.min(22, (e.clientX - this.fireStartX) * 0.25));
+        const offY = Math.max(-22, Math.min(22, (e.clientY - this.fireStartY) * 0.25));
+        fireEl.style.transform = `translate(calc(-50% + ${offX}px), calc(-50% + ${offY}px)) scale(${cfg.scale})`;
       });
       const endFire = (e: PointerEvent) => {
         if (this.firePointerId !== e.pointerId) return;
         this.firePointerId = null;
         fireEl.classList.remove('pressed');
+        const cfg = this.layout.controls.fire;
+        fireEl.style.transform = `translate(-50%, -50%) scale(${cfg.scale})`;
         this.controller.setTouchFire(false);
       };
       fireEl.addEventListener('pointerup', endFire);

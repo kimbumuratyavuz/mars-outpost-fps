@@ -56,11 +56,19 @@ body {
 .overlay {
   position: fixed;
   inset: 0;
+  height: 100dvh;
   z-index: 20;
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding:
+    max(14px, env(safe-area-inset-top))
+    max(14px, env(safe-area-inset-right))
+    max(14px, env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   background:
     linear-gradient(135deg, rgba(15, 25, 35, 0.82), rgba(15, 25, 35, 0.62) 55%, rgba(255, 70, 85, 0.14)),
     repeating-linear-gradient(
@@ -69,6 +77,10 @@ body {
       transparent 1px 64px
     );
   backdrop-filter: blur(4px);
+}
+
+.overlay > * {
+  margin: auto 0;
 }
 
 .overlay.visible {
@@ -1890,17 +1902,396 @@ input[type='range'] {
 }
 
 @media (max-width: 900px) {
+  .overlay {
+    align-items: flex-start;
+  }
+
+  .home-shell,
+  .lobby-shell,
+  .shop-card,
+  .pause-card,
+  .scoreboard-card,
+  .end-card {
+    max-height: none;
+    overflow-y: visible;
+    width: 100%;
+  }
+
   .home-grid,
   .lobby-teams,
   .sb-columns {
     grid-template-columns: 1fr;
   }
+
+  .lobby-center {
+    order: -1;
+  }
+
+  .sb-team {
+    overflow-x: auto;
+  }
+
+  .sb-team table {
+    min-width: 310px;
+  }
 }
 
-@media (max-width: 780px) {
+/* Portrait & Compact Mobile Phones (320px - 640px) */
+@media (max-width: 640px) {
+  .overlay {
+    padding:
+      max(10px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+
+  .brand-title {
+    font-size: 2.35rem;
+  }
+
+  h2 {
+    font-size: 1.55rem;
+  }
+
+  h3 {
+    font-size: 1.25rem;
+  }
+
+  .home-header {
+    gap: 10px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+  }
+
+  .nick-box {
+    min-width: 0;
+    width: 100%;
+    padding: 10px 12px;
+  }
+
+  .panel {
+    padding: 15px 14px;
+  }
+
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .btn {
+    min-height: 40px;
+  }
+
+  .btn-lg {
+    font-size: 1.32rem;
+    padding: 11px 16px;
+  }
+
+  .code-input {
+    font-size: 1.65rem !important;
+    letter-spacing: 0.2em;
+  }
+
+  /* Lobby Mobile */
+  .lobby-shell {
+    padding: 14px 12px;
+    gap: 12px;
+  }
+
+  .lobby-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .room-id-bar {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .room-id-bar .btn-sm {
+    min-height: 34px;
+    padding: 5px 9px;
+    font-size: 0.74rem;
+  }
+
+  .team-header {
+    flex-wrap: wrap;
+  }
+
+  .team-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .loadout-section {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .loadout-label {
+    min-width: 0;
+  }
+
+  .weapon-chips {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .weapon-chip {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .chip-weapon-img {
+    width: 44px;
+    height: 22px;
+  }
+
+  .weapon-chip strong {
+    font-size: 0.8rem;
+  }
+
+  .weapon-chip small {
+    font-size: 0.68rem;
+  }
+
+  /* B Weapon Shop Mobile (2-col compact cards) */
+  .shop-card {
+    padding: 14px 12px;
+    gap: 12px;
+  }
+
+  .shop-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .shop-header h2 {
+    font-size: 1.7rem;
+  }
+
   .shop-grid.primary,
   .shop-grid.secondary {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .shop-weapon-btn {
+    padding: 9px 10px;
+    gap: 5px;
+  }
+
+  .shop-w-name {
+    font-size: 1.15rem;
+  }
+
+  .shop-w-cat {
+    display: none;
+  }
+
+  .shop-w-preview {
+    height: 64px;
+  }
+
+  .shop-weapon-img {
+    max-height: 56px;
+  }
+
+  .shop-w-desc {
+    display: none;
+  }
+
+  .shop-w-stats {
+    gap: 6px;
+    font-size: 0.7rem;
+  }
+
+  /* Pause, Scoreboard, Match End & Fullscreen Offer Mobile */
+  .pause-card,
+  .scoreboard-card,
+  .end-card,
+  .fs-prompt-card,
+  .loading-card {
+    padding: 16px 14px;
+  }
+
+  .pause-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+
+  .pause-actions .btn {
+    min-width: 0;
+  }
+
+  .sb-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .end-card h1 {
+    font-size: 2.35rem;
+  }
+
+  .end-score-line {
+    font-size: 1.9rem;
+  }
+
+  .end-table-wrap {
+    overflow-x: auto;
+  }
+
+  .end-actions {
+    flex-direction: column;
+  }
+
+  .end-actions .btn {
+    width: 100%;
+  }
+
+  .fs-prompt-card h2 {
+    font-size: 1.65rem;
+  }
+
+  .death-overlay {
+    bottom: 78px;
+    min-width: min(350px, 94vw);
+  }
+
+  .death-card {
+    padding: 10px 14px;
+  }
+
+  .death-card h2 {
+    font-size: 1.65rem;
+  }
+
+  .death-weapon-box {
+    min-width: 96px;
+    padding: 4px 6px;
+  }
+
+  .death-weapon-img {
+    width: 82px;
+    height: 36px;
+  }
+
+  .center-banner {
+    font-size: 1.55rem;
+    padding: 9px 22px;
+    width: 92vw;
+  }
+}
+
+/* Landscape Mobile Phones (short height, wide width) */
+@media (max-height: 540px) and (min-width: 540px) {
+  .overlay {
+    align-items: flex-start;
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
+  }
+
+  .home-shell,
+  .lobby-shell,
+  .shop-card,
+  .scoreboard-card,
+  .end-card {
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .home-header {
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+  }
+
+  .brand-title {
+    font-size: 2.2rem;
+  }
+
+  .nick-box {
+    padding: 8px 12px;
+    min-width: 240px;
+  }
+
+  .home-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .panel {
+    padding: 13px 15px;
+  }
+
+  .lobby-shell {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .lobby-teams {
+    grid-template-columns: 1fr 240px 1fr;
+    gap: 10px;
+  }
+
+  .lobby-center {
+    order: 0;
+  }
+
+  .player-slot {
+    min-height: 34px;
+    padding: 5px 9px;
+    font-size: 0.82rem;
+  }
+
+  .shop-card {
+    padding: 12px 16px;
+    gap: 10px;
+  }
+
+  .shop-header {
+    flex-direction: row;
+    padding-bottom: 8px;
+  }
+
+  .shop-header h2 {
+    font-size: 1.6rem;
+  }
+
+  .shop-grid.primary {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  .shop-grid.secondary {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .shop-w-desc {
+    display: none;
+  }
+
+  .sb-columns {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .fs-prompt-card {
+    padding: 18px 22px;
+    gap: 10px;
+  }
+
+  .fs-prompt-card h2 {
+    font-size: 1.7rem;
   }
 }
 
