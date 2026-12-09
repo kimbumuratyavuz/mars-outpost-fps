@@ -1,6 +1,6 @@
 export type TeamId = 'alpha' | 'omega';
 
-export type GameMode = 'tdm' | 'domination' | 'rounds';
+export type GameMode = 'tdm' | 'domination' | 'rounds' | 'bomb';
 
 export type MapId = 'mars_outpost' | 'ascent_station' | 'dust_colony';
 
@@ -30,6 +30,8 @@ export type AnimState =
   | 'jump'
   | 'shoot'
   | 'reload'
+  | 'plant'
+  | 'defuse'
   | 'death';
 
 export interface Vec3 {
@@ -212,6 +214,19 @@ export interface PlayerNetState {
   score: number;
 }
 
+export interface BombNetState {
+  status: 'none' | 'planted' | 'defused' | 'exploded';
+  siteId: string;
+  x: number;
+  y: number;
+  z: number;
+  timerSec: number;
+  maxTimerSec: number;
+  actorId: string;
+  actionType: '' | 'plant' | 'defuse';
+  actionProgress: number;
+}
+
 export interface GameSnapshot {
   serverTime: number;
   status: RoomStatus;
@@ -226,6 +241,7 @@ export interface GameSnapshot {
   players: PlayerNetState[];
   grenades: GrenadeNetState[];
   droppedWeapons: DroppedWeaponNetState[];
+  bomb?: BombNetState;
 }
 
 export interface ClientMoveInput {

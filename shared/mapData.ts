@@ -579,8 +579,8 @@ export const MAPS: Record<MapId, MapDefinition> = {
     regions: MARS_REGIONS,
     captureZones: [
       { id: 'A', label: 'A · Kargo Hangarı', position: { x: 0, y: 0, z: -32 }, radius: 6.0 },
-      { id: 'B', label: 'B · Sondaj Meydanı', position: { x: 0, y: 0, z: -10 }, radius: 6.2 },
-      { id: 'C', label: 'C · Güneş Havzası', position: { x: 0, y: 0, z: 32 }, radius: 6.0 },
+      { id: 'B', label: 'B · Güney Havza', position: { x: 0, y: 0, z: 32 }, radius: 6.2 },
+      { id: 'C', label: 'C · Sondaj Meydanı', position: { x: 0, y: 0, z: -10 }, radius: 6.0 },
     ],
     spawnPoints: {
       alpha: [
@@ -637,9 +637,9 @@ export const MAPS: Record<MapId, MapDefinition> = {
     },
     regions: ASCENT_REGIONS,
     captureZones: [
-      { id: 'A', label: 'A · Büyük Ahır', position: { x: -46, y: 0, z: -8 }, radius: 6.2 },
-      { id: 'B', label: 'B · Değirmen Meydanı', position: { x: 0, y: 0, z: -12 }, radius: 6.5 },
-      { id: 'C', label: 'C · Su Kulesi (B)', position: { x: 48, y: 0, z: 12 }, radius: 6.2 },
+      { id: 'A', label: 'A · Batı Kanadı', position: { x: -48, y: 0, z: 0 }, radius: 6.2 },
+      { id: 'B', label: 'B · Doğu Kanadı', position: { x: 48, y: 0, z: 0 }, radius: 6.2 },
+      { id: 'C', label: 'C · Değirmen Meydanı', position: { x: 0, y: 0, z: -12 }, radius: 6.5 },
     ],
     spawnPoints: ASCENT_SPAWNS,
     waypoints: ASCENT_WAYPOINTS,
@@ -681,9 +681,9 @@ export const MAPS: Record<MapId, MapDefinition> = {
     },
     regions: DUST_REGIONS,
     captureZones: [
-      { id: 'A', label: 'A · Dust A Site', position: { x: 50, y: 0, z: -32 }, radius: 6.2 },
-      { id: 'B', label: 'B · Orta Kapılar (Mid)', position: { x: 0, y: 0, z: 2 }, radius: 6.0 },
-      { id: 'C', label: 'C · Dust B Site', position: { x: -52, y: 0, z: -32 }, radius: 6.2 },
+      { id: 'A', label: 'A · Doğu Kanadı (A)', position: { x: 44, y: 0, z: 30 }, radius: 6.2 },
+      { id: 'B', label: 'B · Batı Kanadı (B)', position: { x: -50, y: 0, z: -18 }, radius: 6.2 },
+      { id: 'C', label: 'C · Orta Kapılar (Mid)', position: { x: 0, y: 0, z: 2 }, radius: 6.0 },
     ],
     spawnPoints: DUST_SPAWNS,
     waypoints: DUST_WAYPOINTS,
