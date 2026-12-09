@@ -79,6 +79,11 @@ const BUY_WINDOW_MS = 10_000;
 const BUY_ZONE_RADIUS = 16;
 const DROPPED_WEAPON_TTL_SEC = 15;
 const PICKUP_RADIUS = 2.6;
+const BOMB_PLANT_SEC = 3.0;
+const BOMB_DEFUSE_SEC = 4.2;
+const BOMB_FUSE_SEC = 35.0;
+const BOMB_DEFUSE_RADIUS = 2.6;
+const BOMB_EXPLODE_RADIUS = 18.0;
 
 interface ServerPlayer {
   id: string;
@@ -110,6 +115,7 @@ interface ServerPlayer {
   ping: number;
   history: PosHistorySample[];
   botAI?: BotEntity;
+  bombAction?: boolean;
 }
 
 export interface RoomEventSink {
@@ -137,6 +143,7 @@ const MODE_DEFAULTS: Record<GameMode, { scoreLimit: number; timeLimitSec: number
   tdm: { scoreLimit: 35, timeLimitSec: 420 },
   domination: { scoreLimit: 150, timeLimitSec: 480 },
   rounds: { scoreLimit: 5, timeLimitSec: 90 },
+  bomb: { scoreLimit: 5, timeLimitSec: 105 },
 };
 
 export class GameRoom {
@@ -163,6 +170,34 @@ export class GameRoom {
   private dropCounter = 0;
   grenades: ServerGrenade[] = [];
   droppedWeapons: ServerDroppedWeapon[] = [];
+  bombState = {
+    status: 'none' as 'none' | 'planted' | 'defused' | 'exploded',
+    siteId: '',
+    pos: { x: 0, y: 0, z: 0 } as Vec3,
+    timerSec: 0,
+    maxTimerSec: BOMB_FUSE_SEC,
+    actorId: '',
+    actionType: '' as '' | 'plant' | 'defuse',
+    actionProgress: 0,
+  };
+
+  private resetBombState(): void {
+    this.bombState = {
+      status: 'none',
+      siteId: '',
+      pos: { x: 0, y: 0, z: 0 },
+      timerSec: 0,
+      maxTimerSec: BOMB_FUSE_SEC,
+      actorId: '',
+      actionType: '',
+      actionProgress: 0,
+    };
+    for (const p of this.players.values()) p.bombAction = false;
+  }
+
+  private isRoundMode(): boolean {
+    return this.isRoundMode() || this.settings.mode === 'bomb';
+  }
 
   constructor(
     roomId: string,
@@ -291,7 +326,7 @@ export class GameRoom {
 
     const aliveOnJoin =
       this.status === 'playing' &&
-      !(this.settings.mode === 'rounds' && this.roundPhase === 'live');
+      !(this.isRoundMode() && this.roundPhase === 'live');
 
     const player: ServerPlayer = {
       id: playerId,
@@ -350,7 +385,7 @@ export class GameRoom {
     }
 
     this.broadcastRoomState();
-    if (this.status === 'playing' && this.settings.mode === 'rounds') {
+    if (this.status === 'playing' && this.isRoundMode()) {
       this.checkRoundWinCondition();
     }
   }
@@ -373,7 +408,7 @@ export class GameRoom {
       p.yaw = spawn.yaw;
       p.pitch = 0;
       p.hp = PLAYER_MAX_HP;
-      p.alive = !(this.settings.mode === 'rounds' && this.roundPhase === 'live');
+      p.alive = !(this.isRoundMode() && this.roundPhase === 'live');
       p.respawnAt = 0;
       p.spawnedAt = Date.now();
       this.sink.emitToPlayer(p.id, 'player:respawn', {
@@ -421,7 +456,7 @@ export class GameRoom {
     this.sink.onPlayerKicked?.(this.roomId, targetPlayerId, reason);
     this.broadcastRoomState();
 
-    if (this.status === 'playing' && this.settings.mode === 'rounds') {
+    if (this.status === 'playing' && this.isRoundMode()) {
       this.checkRoundWinCondition();
     }
     return { ok: true };
@@ -534,7 +569,7 @@ export class GameRoom {
     }
 
     const modeChanged = patch.mode && patch.mode !== this.settings.mode;
-    if (patch.mode && (patch.mode === 'tdm' || patch.mode === 'domination' || patch.mode === 'rounds')) {
+    if (patch.mode && (patch.mode === 'tdm' || patch.mode === 'domination' || patch.mode === 'rounds' || patch.mode === 'bomb')) {
       this.settings.mode = patch.mode;
       if (modeChanged && patch.scoreLimit === undefined && patch.timeLimitSec === undefined) {
         const def = MODE_DEFAULTS[patch.mode];
@@ -574,7 +609,7 @@ export class GameRoom {
     if (!inSpawnZone) {
       return { canBuy: false, timeLeftSec: 0 };
     }
-    if (this.settings.mode === 'rounds' && this.roundPhase === 'prep') {
+    if (this.isRoundMode() && this.roundPhase === 'prep') {
       return { canBuy: true, timeLeftSec: 10 };
     }
     const remMs = BUY_WINDOW_MS - (now - p.spawnedAt);
@@ -650,7 +685,7 @@ export class GameRoom {
       p.score = 0;
     }
 
-    if (this.settings.mode === 'rounds') {
+    if (this.isRoundMode()) {
       this.startRound(1);
     } else {
       this.roundPhase = 'live';
@@ -728,6 +763,7 @@ export class GameRoom {
     this.timeRemainingSec = this.settings.timeLimitSec;
     this.grenades = [];
     this.droppedWeapons = [];
+    this.resetBombState();
     this.spawnAllPlayers();
     this.sink.emitToRoom(this.roomId, 'round:start', {
       roundNumber: this.roundNumber,
@@ -736,16 +772,152 @@ export class GameRoom {
     });
   }
 
+  handleBombAction(playerId: string, active: boolean): void {
+    if (this.status !== 'playing' || this.settings.mode !== 'bomb') return;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive || this.roundPhase !== 'live') {
+      if (p) p.bombAction = false;
+      return;
+    }
+    p.bombAction = active;
+  }
+
+  private findBombSite(pos: Vec3): string {
+    const mapZones = getMap(this.settings.mapId).captureZones;
+    for (const z of mapZones) {
+      if (z.id !== 'A' && z.id !== 'B') continue;
+      const dx = pos.x - z.position.x;
+      const dz = pos.z - z.position.z;
+      if (dx * dx + dz * dz <= z.radius * z.radius) return z.id;
+    }
+    return '';
+  }
+
+  private stepBomb(dt: number): void {
+    if (this.status !== 'playing' || this.roundPhase !== 'live') return;
+    const b = this.bombState;
+    if (b.status === 'planted') {
+      b.timerSec = Math.max(0, b.timerSec - dt);
+      if (b.timerSec <= 0) {
+        b.status = 'exploded';
+        b.actorId = '';
+        b.actionType = '';
+        b.actionProgress = 0;
+        this.sink.emitToRoom(this.roomId, 'combat:grenadeExplode', {
+          id: 'c4_blast',
+          team: 'alpha',
+          pos: { x: b.pos.x, y: b.pos.y + 0.4, z: b.pos.z },
+          radius: BOMB_EXPLODE_RADIUS,
+        });
+        this.sink.emitToRoom(this.roomId, 'bomb:event', { type: 'exploded', siteId: b.siteId });
+        for (const p of this.players.values()) {
+          if (!p.alive) continue;
+          const dx = p.pos.x - b.pos.x;
+          const dz = p.pos.z - b.pos.z;
+          const d = Math.sqrt(dx * dx + dz * dz);
+          if (d < BOMB_EXPLODE_RADIUS) {
+            const dmg = Math.round(160 * (1 - d / BOMB_EXPLODE_RADIUS));
+            p.hp = Math.max(0, p.hp - dmg);
+            if (p.hp <= 0) {
+              p.alive = false;
+              p.animState = 'death';
+            }
+          }
+        }
+        this.endRound('alpha', 'C4 patladı — Alpha takımı turu kazandı!');
+        return;
+      }
+    }
+    if (b.status !== 'none' && b.status !== 'planted') return;
+
+    let valid = false;
+    if (b.actorId) {
+      const ap = this.players.get(b.actorId);
+      if (ap && ap.alive && ap.bombAction) {
+        if (b.status === 'none' && ap.team === 'alpha' && this.findBombSite(ap.pos) !== '') {
+          valid = true;
+        } else if (b.status === 'planted' && ap.team === 'omega') {
+          const dx = ap.pos.x - b.pos.x;
+          const dz = ap.pos.z - b.pos.z;
+          if (dx * dx + dz * dz <= BOMB_DEFUSE_RADIUS * BOMB_DEFUSE_RADIUS) valid = true;
+        }
+      }
+    }
+    if (!valid) {
+      b.actorId = '';
+      b.actionType = '';
+      b.actionProgress = 0;
+      for (const p of this.players.values()) {
+        if (!p.alive || !p.bombAction) continue;
+        if (b.status === 'none' && p.team === 'alpha' && this.findBombSite(p.pos) !== '') {
+          b.actorId = p.id;
+          b.actionType = 'plant';
+          b.actionProgress = 0;
+          valid = true;
+          break;
+        } else if (b.status === 'planted' && p.team === 'omega') {
+          const dx = p.pos.x - b.pos.x;
+          const dz = p.pos.z - b.pos.z;
+          if (dx * dx + dz * dz <= BOMB_DEFUSE_RADIUS * BOMB_DEFUSE_RADIUS) {
+            b.actorId = p.id;
+            b.actionType = 'defuse';
+            b.actionProgress = 0;
+            valid = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!valid) return;
+    const act = this.players.get(b.actorId);
+    if (!act) return;
+    act.crouching = true;
+    act.animState = b.actionType || 'plant';
+    const dur = b.actionType === 'plant' ? BOMB_PLANT_SEC : BOMB_DEFUSE_SEC;
+    b.actionProgress = Math.min(1, b.actionProgress + dt / dur);
+    if (b.actionProgress >= 1) {
+      act.bombAction = false;
+      if (b.actionType === 'plant') {
+        const site = this.findBombSite(act.pos) || 'A';
+        b.status = 'planted';
+        b.siteId = site;
+        b.pos = { x: act.pos.x, y: 0, z: act.pos.z };
+        b.timerSec = BOMB_FUSE_SEC;
+        b.maxTimerSec = BOMB_FUSE_SEC;
+        b.actorId = '';
+        b.actionType = '';
+        b.actionProgress = 0;
+        act.score += 150;
+        this.sink.emitToRoom(this.roomId, 'bomb:event', { type: 'planted', siteId: site, actorName: act.nickname });
+      } else {
+        b.status = 'defused';
+        b.actorId = '';
+        b.actionType = '';
+        b.actionProgress = 0;
+        act.score += 200;
+        this.sink.emitToRoom(this.roomId, 'bomb:event', { type: 'defused', siteId: b.siteId, actorName: act.nickname });
+        this.endRound('omega', 'Bomba imha edildi — Omega takımı turu kazandı!');
+      }
+    }
+  }
+
   handlePlayerMove(playerId: string, input: ClientMoveInput): void {
     if (this.status !== 'playing') return;
     const p = this.players.get(playerId);
     if (!p || p.isBot || !p.alive) return;
 
     // During rounds prep phase, allow looking/weapon switch but keep player at spawn
-    if (this.settings.mode === 'rounds' && this.roundPhase === 'prep') {
+    if (this.isRoundMode() && this.roundPhase === 'prep') {
       p.yaw = Number.isFinite(input.yaw) ? input.yaw : p.yaw;
       p.pitch = Math.max(-1.5, Math.min(1.5, Number.isFinite(input.pitch) ? input.pitch : 0));
       p.animState = 'idle';
+      return;
+    }
+    if (this.settings.mode === 'bomb' && this.bombState.actorId === playerId) {
+      p.yaw = Number.isFinite(input.yaw) ? input.yaw : p.yaw;
+      p.pitch = Math.max(-1.5, Math.min(1.5, Number.isFinite(input.pitch) ? input.pitch : 0));
+      p.crouching = true;
+      p.animState = this.bombState.actionType || 'plant';
       return;
     }
 
@@ -815,7 +987,8 @@ export class GameRoom {
 
   handlePlayerThrowGrenade(playerId: string, input: ClientThrowGrenadeInput): boolean {
     if (this.status !== 'playing') return false;
-    if (this.settings.mode === 'rounds' && this.roundPhase !== 'live') return false;
+    if (this.isRoundMode() && this.roundPhase !== 'live') return false;
+    if (this.settings.mode === 'bomb' && this.bombState.actorId === playerId) return false;
 
     const p = this.players.get(playerId);
     if (!p || !p.alive || p.isBot) return false;
@@ -1109,7 +1282,7 @@ export class GameRoom {
 
   handlePlayerShoot(playerId: string, input: ClientShootInput): void {
     if (this.status !== 'playing') return;
-    if (this.settings.mode === 'rounds' && this.roundPhase !== 'live') return;
+    if (this.isRoundMode() && this.roundPhase !== 'live') return;
 
     const shooter = this.players.get(playerId);
     if (!shooter || !shooter.alive || shooter.isBot) return;
@@ -1257,7 +1430,7 @@ export class GameRoom {
     killer.kills += 1;
     killer.score += headshot ? 125 : 100;
 
-    if (this.settings.mode !== 'rounds') {
+    if (!this.isRoundMode()) {
       victim.respawnAt = Date.now() + 4000;
     } else {
       victim.respawnAt = 0;
@@ -1285,13 +1458,13 @@ export class GameRoom {
           `${killer.team === 'alpha' ? 'ALPHA' : 'OMEGA'} takımı ${this.settings.scoreLimit} öldürmeye ulaştı!`
         );
       }
-    } else if (this.settings.mode === 'rounds') {
+    } else if (this.isRoundMode()) {
       this.checkRoundWinCondition();
     }
   }
 
   private checkRoundWinCondition(): void {
-    if (this.status !== 'playing' || this.settings.mode !== 'rounds' || this.roundPhase !== 'live') {
+    if (this.status !== 'playing' || !this.isRoundMode() || this.roundPhase !== 'live') {
       return;
     }
     let alphaAlive = 0;
@@ -1309,11 +1482,12 @@ export class GameRoom {
     }
 
     if (alphaTotal > 0 && omegaTotal > 0) {
+      const planted = this.settings.mode === 'bomb' && this.bombState.status === 'planted';
       if (alphaAlive === 0 && omegaAlive === 0) {
-        this.endRound('draw', 'İki takım da aynı anda elendi.');
+        this.endRound(planted ? 'alpha' : 'draw', planted ? 'C4 kurulu — Alpha kazandı!' : 'İki takım da aynı anda elendi.');
       } else if (omegaAlive === 0) {
         this.endRound('alpha', 'Alpha takımı tüm rakipleri eledi!');
-      } else if (alphaAlive === 0) {
+      } else if (alphaAlive === 0 && !planted) {
         this.endRound('omega', 'Omega takımı tüm rakipleri eledi!');
       }
     }
@@ -1428,7 +1602,7 @@ export class GameRoom {
     this.stepDroppedWeapons(dt);
 
     // 3. Step AI Bots
-    const canCombat = this.settings.mode !== 'rounds' || this.roundPhase === 'live';
+    const canCombat = !this.isRoundMode() || this.roundPhase === 'live';
     const perception = Array.from(this.players.values()).map((p) => ({
       id: p.id,
       team: p.team,
@@ -1480,9 +1654,11 @@ export class GameRoom {
     // 3. Mode-specific timers & scoring
     if (this.settings.mode === 'domination') {
       this.stepDomination(dt);
+    } else if (this.settings.mode === 'bomb') {
+      this.stepBomb(dt);
     }
 
-    if (this.settings.mode === 'rounds') {
+    if (this.isRoundMode()) {
       if (this.roundPhase === 'prep') {
         this.roundTimerSec -= dt;
         if (this.roundTimerSec <= 0) {
@@ -1497,18 +1673,25 @@ export class GameRoom {
           });
         }
       } else if (this.roundPhase === 'live') {
-        this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
-        if (this.timeRemainingSec <= 0) {
-          let aAlive = 0;
-          let oAlive = 0;
-          for (const p of this.players.values()) {
-            if (!p.alive) continue;
-            if (p.team === 'alpha') aAlive++;
-            else oAlive++;
+        const planted = this.settings.mode === 'bomb' && this.bombState.status === 'planted';
+        if (!planted) {
+          this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+          if (this.timeRemainingSec <= 0) {
+            if (this.settings.mode === 'bomb') {
+              this.endRound('omega', 'Süre doldu — Bomba kurulmadı! Omega kazandı.');
+            } else {
+              let aAlive = 0;
+              let oAlive = 0;
+              for (const p of this.players.values()) {
+                if (!p.alive) continue;
+                if (p.team === 'alpha') aAlive++;
+                else oAlive++;
+              }
+              if (aAlive > oAlive) this.endRound('alpha', 'Süre doldu — Alpha daha fazla oyuncuyla ayakta!');
+              else if (oAlive > aAlive) this.endRound('omega', 'Süre doldu — Omega daha fazla oyuncuyla ayakta!');
+              else this.endRound('draw', 'Süre doldu — Beraberlik!');
+            }
           }
-          if (aAlive > oAlive) this.endRound('alpha', 'Süre doldu — Alpha daha fazla oyuncuyla ayakta!');
-          else if (oAlive > aAlive) this.endRound('omega', 'Süre doldu — Omega daha fazla oyuncuyla ayakta!');
-          else this.endRound('draw', 'Süre doldu — Beraberlik!');
         }
       } else if (this.roundPhase === 'round_end') {
         this.roundTimerSec -= dt;
@@ -1668,6 +1851,18 @@ export class GameRoom {
       players,
       grenades,
       droppedWeapons,
+      bomb: {
+        status: this.bombState.status,
+        siteId: this.bombState.siteId,
+        x: this.bombState.pos.x,
+        y: this.bombState.pos.y,
+        z: this.bombState.pos.z,
+        timerSec: this.bombState.timerSec,
+        maxTimerSec: this.bombState.maxTimerSec,
+        actorId: this.bombState.actorId,
+        actionType: this.bombState.actionType,
+        actionProgress: this.bombState.actionProgress,
+      },
     };
   }
 
