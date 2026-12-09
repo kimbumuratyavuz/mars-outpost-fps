@@ -274,6 +274,11 @@ io.on('connection', (socket) => {
     room?.handlePlayerPickupWeapon(socket.id);
   });
 
+  socket.on('player:bombAction', (payload: { active?: boolean }) => {
+    const room = roomManager.getPlayerRoom(socket.id);
+    room?.handleBombAction(socket.id, !!payload?.active);
+  });
+
   socket.on('ping:check', (sentAt: number, cb?: (sentAt: number) => void) => {
     cb?.(sentAt);
   });
