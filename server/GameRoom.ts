@@ -196,7 +196,7 @@ export class GameRoom {
   }
 
   private isRoundMode(): boolean {
-    return this.isRoundMode() || this.settings.mode === 'bomb';
+    return this.settings.mode === 'rounds' || this.settings.mode === 'bomb';
   }
 
   constructor(
