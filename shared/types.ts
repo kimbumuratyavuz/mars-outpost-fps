@@ -19,6 +19,7 @@ export type WeaponId =
   | 'gun_b';
 
 export type KillWeaponId = WeaponId | 'grenade' | 'c4';
+export type GrenadeType = 'he' | 'smoke';
 
 export type AnimState =
   | 'idle'
@@ -174,10 +175,21 @@ export interface RoomStatePayload {
 export interface GrenadeNetState {
   id: string;
   team: TeamId;
+  grenadeType?: GrenadeType;
   x: number;
   y: number;
   z: number;
   fuseRatio: number; // 0 (just thrown) -> 1 (about to explode)
+}
+
+export interface SmokeCloudNetState {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  lifeSec: number;
+  maxLifeSec: number;
 }
 
 export interface DroppedWeaponNetState {
@@ -194,11 +206,13 @@ export interface DroppedWeaponNetState {
 export interface ClientThrowGrenadeInput {
   origin: Vec3;
   dir: Vec3;
+  grenadeType?: GrenadeType;
 }
 
 export interface GrenadeExplodeBroadcast {
   id: string;
   team: TeamId;
+  grenadeType?: GrenadeType;
   pos: Vec3;
   radius: number;
 }
@@ -218,7 +232,10 @@ export interface PlayerNetState {
   alive: boolean;
   crouching: boolean;
   weaponId: WeaponId;
+  hasPrimary?: boolean;
+  money?: number;
   grenades: number;
+  smokes?: number;
   canBuyWeapon: boolean;
   buyTimeLeftSec: number;
   animState: AnimState;
@@ -254,6 +271,7 @@ export interface GameSnapshot {
   zones: CaptureZoneState[];
   players: PlayerNetState[];
   grenades: GrenadeNetState[];
+  smokeClouds?: SmokeCloudNetState[];
   droppedWeapons: DroppedWeaponNetState[];
   bomb?: BombNetState;
 }

@@ -128,6 +128,33 @@ function canBotStepTo(fromX: number, fromZ: number, x: number, z: number, curY: 
   return fy;
 }
 
+function isSmokeBlockingRay(
+  a: Vec3,
+  b: Vec3,
+  smokes: { pos: Vec3; radius: number; lifeSec: number }[]
+): boolean {
+  if (!smokes || smokes.length === 0) return false;
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const abz = b.z - a.z;
+  const abLenSq = abx * abx + aby * aby + abz * abz;
+  if (abLenSq < 0.001) return false;
+  for (let i = 0; i < smokes.length; i++) {
+    const s = smokes[i];
+    if (s.lifeSec <= 0.6) continue;
+    const cx = s.pos.x;
+    const cy = s.pos.y + 1.55;
+    const cz = s.pos.z;
+    const rad = s.radius * 0.9;
+    const t = Math.max(0, Math.min(1, ((cx - a.x) * abx + (cy - a.y) * aby + (cz - a.z) * abz) / abLenSq));
+    const dx = a.x + abx * t - cx;
+    const dy = a.y + aby * t - cy;
+    const dz = a.z + abz * t - cz;
+    if (dx * dx + dy * dy + dz * dz <= rad * rad) return true;
+  }
+  return false;
+}
+
 export function stepBotAI(
   bot: BotEntity,
   dt: number,
@@ -137,7 +164,8 @@ export function stepBotAI(
   allPlayers: EnemyPerception[],
   canMoveAndShoot: boolean,
   onBotFire: (bot: BotEntity, origin: Vec3, dir: Vec3) => void,
-  mapId: MapId = DEFAULT_MAP_ID
+  mapId: MapId = DEFAULT_MAP_ID,
+  smokeClouds: { pos: Vec3; radius: number; lifeSec: number }[] = []
 ): void {
   if (!bot.alive) {
     bot.animState = 'death';
@@ -177,7 +205,7 @@ export function stepBotAI(
         y: p.pos.y + (p.crouching ? 0.9 : 1.35),
         z: p.pos.z,
       };
-      if (hasLineOfSight(eyePos, targetEye, mapId)) {
+      if (hasLineOfSight(eyePos, targetEye, mapId) && !isSmokeBlockingRay(eyePos, targetEye, smokeClouds)) {
         visibleDist = dist;
         visibleEnemy = p;
       }

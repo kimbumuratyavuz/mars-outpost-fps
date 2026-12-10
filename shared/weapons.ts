@@ -29,6 +29,10 @@ export interface WeaponDef {
   vmLength: number;
   /** Target visual length in meters for 3rd-person character hand normalization */
   tpLength: number;
+  /** CS 1.6 shop price ($) */
+  price: number;
+  /** CS 1.6 team availability in economy modes */
+  team: 'both' | 'alpha' | 'omega';
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
@@ -58,6 +62,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'ar',
     vmLength: 0.62,
     tpLength: 0.85,
+    price: 3100,
+    team: 'omega',
   },
   ar_g: {
     id: 'ar_g',
@@ -85,6 +91,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'ar',
     vmLength: 0.66,
     tpLength: 0.9,
+    price: 2500,
+    team: 'alpha',
   },
   uzi_c: {
     id: 'uzi_c',
@@ -112,6 +120,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'smg',
     vmLength: 0.44,
     tpLength: 0.58,
+    price: 1500,
+    team: 'both',
   },
   shotgun_i: {
     id: 'shotgun_i',
@@ -139,6 +149,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'shotgun',
     vmLength: 0.68,
     tpLength: 0.88,
+    price: 1700,
+    team: 'both',
   },
   rifle_a: {
     id: 'rifle_a',
@@ -167,6 +179,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'sniper',
     vmLength: 0.78,
     tpLength: 1.05,
+    price: 4750,
+    team: 'both',
   },
   heavy_f: {
     id: 'heavy_f',
@@ -194,6 +208,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'heavy',
     vmLength: 0.72,
     tpLength: 0.96,
+    price: 5750,
+    team: 'both',
   },
   gun_a: {
     id: 'gun_a',
@@ -221,6 +237,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'pistol',
     vmLength: 0.28,
     tpLength: 0.36,
+    price: 500,
+    team: 'both',
   },
   gun_b: {
     id: 'gun_b',
@@ -248,6 +266,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     soundType: 'magnum',
     vmLength: 0.32,
     tpLength: 0.4,
+    price: 650,
+    team: 'both',
   },
 };
 

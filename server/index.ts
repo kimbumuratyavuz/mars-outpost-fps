@@ -249,6 +249,13 @@ io.on('connection', (socket) => {
     room?.updateLoadout(socket.id, loadout);
   });
 
+  socket.on('room:buyItem', (payload: { itemId?: string }) => {
+    const room = roomManager.getPlayerRoom(socket.id);
+    if (payload?.itemId) {
+      room?.handleBuyItem(socket.id, payload.itemId);
+    }
+  });
+
   socket.on(
     'match:start',
     (cb?: (res: { ok: boolean; error?: string }) => void) => {
