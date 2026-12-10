@@ -105,9 +105,24 @@ io.on('connection', (socket) => {
   );
 
   socket.on(
+    'room:peek',
+    (
+      payload: { roomId: string },
+      cb?: (res: { ok: boolean; error?: string; info?: unknown }) => void
+    ) => {
+      const res = roomManager.peekRoom(payload?.roomId, sessionId);
+      if (!res.ok) {
+        cb?.({ ok: false, error: res.error });
+        return;
+      }
+      cb?.({ ok: true, info: res.info });
+    }
+  );
+
+  socket.on(
     'room:join',
     (
-      payload: { roomId: string; nickname: string; preferredTeam?: TeamId },
+      payload: { roomId: string; nickname: string; preferredTeam?: TeamId; strictTeam?: boolean },
       cb?: (res: { ok: boolean; error?: string; state?: unknown }) => void
     ) => {
       const prevRoomId = roomManager.getPlayerRoom(socket.id)?.roomId;
@@ -118,7 +133,8 @@ io.on('connection', (socket) => {
         socket.id,
         sessionId,
         payload?.nickname || 'Pilot',
-        payload?.preferredTeam
+        payload?.preferredTeam,
+        !!payload?.strictTeam
       );
       if (!res.ok) {
         cb?.({ ok: false, error: res.error });
@@ -126,6 +142,18 @@ io.on('connection', (socket) => {
       }
       socket.join(res.room.roomId);
       cb?.({ ok: true, state: res.room.getRoomState() });
+      if (res.room.status === 'playing' && res.playerAlive) {
+        const joinedPlayer = res.room.players.get(socket.id);
+        if (joinedPlayer) {
+          io.to(socket.id).emit('player:respawn', {
+            pos: { ...joinedPlayer.pos },
+            yaw: joinedPlayer.yaw,
+            hp: joinedPlayer.hp,
+            weaponId: joinedPlayer.weaponId,
+            ammo: joinedPlayer.ammoByWeapon[joinedPlayer.weaponId],
+          });
+        }
+      }
       io.emit('rooms:updated', roomManager.getPublicRooms());
     }
   );

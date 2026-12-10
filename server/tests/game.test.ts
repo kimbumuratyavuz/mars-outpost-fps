@@ -472,3 +472,57 @@ test('Killed player drops weapon with exact ammo for 15s; F pickup swaps and dro
 
   manager.disposeAll();
 });
+
+test('Late join into started bomb/rounds match waits until next round and respects full team caps', () => {
+  const { manager } = createTestHarness();
+  const created = manager.createRoom('p1', 's1', 'Alpha1', {
+    mode: 'bomb',
+    scoreLimit: 3,
+    timeLimitSec: 90,
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const room = created.room;
+
+  // Fill Alpha team to 5/5 (p1 + 4 bots) and put 1 player on Omega
+  for (let i = 0; i < 4; i++) assert.equal(room.addBot('p1', 'alpha').ok, true);
+  assert.equal(manager.joinRoom(room.roomId, 'p2', 's2', 'Omega1', 'omega').ok, true);
+
+  room.startMatch('p1');
+  room.stopLoop();
+  // Advance past prep into live round
+  for (let i = 0; i < 40; i++) room.tick(0.1);
+  assert.equal(room.roundPhase, 'live');
+
+  // Peek room should succeed because Omega still has 4 open slots
+  const peek = manager.peekRoom(room.roomId, 's_late');
+  assert.equal(peek.ok, true);
+  if (peek.ok) {
+    assert.equal(peek.info.status, 'playing');
+    assert.equal(peek.info.alphaCount, 5);
+    assert.equal(peek.info.omegaCount, 1);
+  }
+
+  // Strict join to full Alpha team MUST fail
+  const blockedAlpha = manager.joinRoom(room.roomId, 'p_late', 's_late', 'LateJoiner', 'alpha', true);
+  assert.equal(blockedAlpha.ok, false);
+
+  // Strict join to open Omega team MUST succeed, and player waits dead until next round
+  const joinedOmega = manager.joinRoom(room.roomId, 'p_late', 's_late', 'LateJoiner', 'omega', true);
+  assert.equal(joinedOmega.ok, true);
+  if (joinedOmega.ok) {
+    assert.equal(joinedOmega.playerAlive, false);
+  }
+  const latePlayer = room.players.get('p_late')!;
+  assert.equal(latePlayer.team, 'omega');
+  assert.equal(latePlayer.alive, false);
+  assert.equal(latePlayer.hp, 0);
+
+  // Fill remaining 3 Omega slots -> now 5v5 full -> peekRoom & joinRoom MUST reject new player
+  for (let i = 0; i < 3; i++) assert.equal(room.addBot('p1', 'omega').ok, true);
+  assert.equal(room.isFull(), true);
+  assert.equal(manager.peekRoom(room.roomId, 's_extra').ok, false);
+  assert.equal(manager.joinRoom(room.roomId, 'p_extra', 's_extra', 'Overflow').ok, false);
+
+  manager.disposeAll();
+});

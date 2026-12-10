@@ -30,6 +30,7 @@ import {
   type MatchEndPayload,
   type PlayerLobbyInfo,
   type PlayerNetState,
+  type RoomPeekInfo,
   type RoomSettings,
   type RoomStatePayload,
   type RoomStatus,
@@ -301,34 +302,82 @@ export class GameRoom {
     return { pos: { ...best.pos }, yaw: best.yaw };
   }
 
+  getKickCooldownSec(sessionId: string): number {
+    const kickExp = this.kickedSessions.get(sessionId);
+    if (kickExp && kickExp > Date.now()) {
+      return Math.ceil((kickExp - Date.now()) / 1000);
+    }
+    return 0;
+  }
+
+  isFull(): boolean {
+    const cap = this.settings.maxPerTeam;
+    return this.getTeamCount('alpha') >= cap && this.getTeamCount('omega') >= cap;
+  }
+
+  getPeekInfo(): RoomPeekInfo {
+    const alphaPlayers: string[] = [];
+    const omegaPlayers: string[] = [];
+    for (const p of this.players.values()) {
+      const label = p.isBot ? `${p.nickname} [BOT]` : p.nickname;
+      if (p.team === 'alpha') alphaPlayers.push(label);
+      else omegaPlayers.push(label);
+    }
+    return {
+      roomId: this.roomId,
+      roomName: this.settings.roomName,
+      status: this.status,
+      mode: this.settings.mode,
+      mapId: this.settings.mapId,
+      maxPerTeam: this.settings.maxPerTeam,
+      alphaCount: alphaPlayers.length,
+      omegaCount: omegaPlayers.length,
+      alphaPlayers,
+      omegaPlayers,
+    };
+  }
+
   addPlayer(
     playerId: string,
     sessionId: string,
     nickname: string,
-    preferredTeam?: TeamId
+    preferredTeam?: TeamId,
+    strictTeam = false
   ): { ok: true; player: ServerPlayer } | { ok: false; error: string } {
     // Check kick cooldown
-    const kickExp = this.kickedSessions.get(sessionId);
-    if (kickExp && kickExp > Date.now()) {
-      const left = Math.ceil((kickExp - Date.now()) / 1000);
+    const left = this.getKickCooldownSec(sessionId);
+    if (left > 0) {
       return {
         ok: false,
         error: `Bu odadan atıldınız. ${left} saniye sonra tekrar deneyebilirsiniz.`,
       };
     }
 
+    if (this.isFull()) {
+      return { ok: false, error: 'Oda ve takımlar dolu (5v5). Odaya girilemez.' };
+    }
+
+    if (strictTeam && preferredTeam) {
+      if (this.getTeamCount(preferredTeam) >= this.settings.maxPerTeam) {
+        return {
+          ok: false,
+          error: `${preferredTeam === 'alpha' ? 'ALPHA' : 'OMEGA'} takımı dolu (${this.settings.maxPerTeam}/${this.settings.maxPerTeam}).`,
+        };
+      }
+    }
+
     const team = this.chooseAutoTeam(preferredTeam);
     if (!team) {
-      return { ok: false, error: 'Oda dolu (Maksimum 5v5 / 10 oyuncu).' };
+      return { ok: false, error: 'Oda ve takımlar dolu (5v5). Odaya girilemez.' };
     }
 
     const cleanName = (nickname || 'Pilot').trim().slice(0, 18) || 'Pilot';
     const loadout: Loadout = { ...DEFAULT_LOADOUT };
     const spawn = this.pickSpawn(team);
 
-    const aliveOnJoin =
-      this.status === 'playing' &&
-      !(this.isRoundMode() && this.roundPhase === 'live');
+    // If match already started in round-based mode (bomb / rounds), wait until next round & spectate teammates!
+    const waitingNextRound = this.status === 'playing' && this.isRoundMode();
+    const isAlive = !waitingNextRound;
 
     const player: ServerPlayer = {
       id: playerId,
@@ -346,11 +395,11 @@ export class GameRoom {
       pos: spawn.pos,
       yaw: spawn.yaw,
       pitch: 0,
-      hp: PLAYER_MAX_HP,
+      hp: isAlive ? PLAYER_MAX_HP : 0,
       maxHp: PLAYER_MAX_HP,
-      alive: aliveOnJoin || this.status !== 'playing',
+      alive: isAlive,
       crouching: false,
-      animState: 'idle',
+      animState: isAlive ? 'idle' : 'death',
       respawnAt: 0,
       spawnedAt: Date.now(),
       kills: 0,
@@ -403,23 +452,30 @@ export class GameRoom {
       return { ok: false, error: 'Seçilen takım dolu (Maksimum 5 oyuncu).' };
     }
 
+    const wasAlive = p.alive;
     p.team = targetTeam;
     if (this.status === 'playing') {
       const spawn = this.pickSpawn(targetTeam);
       p.pos = spawn.pos;
       p.yaw = spawn.yaw;
       p.pitch = 0;
-      p.hp = PLAYER_MAX_HP;
-      p.alive = !(this.isRoundMode() && this.roundPhase === 'live');
+      const waitNextRound = this.isRoundMode();
+      p.alive = !waitNextRound;
+      p.hp = p.alive ? PLAYER_MAX_HP : 0;
+      p.animState = p.alive ? 'idle' : 'death';
       p.respawnAt = 0;
       p.spawnedAt = Date.now();
-      this.sink.emitToPlayer(p.id, 'player:respawn', {
-        pos: p.pos,
-        yaw: p.yaw,
-        hp: p.hp,
-        weaponId: p.weaponId,
-        ammo: p.ammoByWeapon[p.weaponId],
-      });
+      if (p.alive) {
+        this.sink.emitToPlayer(p.id, 'player:respawn', {
+          pos: p.pos,
+          yaw: p.yaw,
+          hp: p.hp,
+          weaponId: p.weaponId,
+          ammo: p.ammoByWeapon[p.weaponId],
+        });
+      } else if (wasAlive) {
+        this.checkRoundWinCondition();
+      }
     }
 
     this.broadcastRoomState();
@@ -1925,6 +1981,7 @@ export class GameRoom {
       team: p.team,
       isHost: p.id === this.hostId,
       isBot: p.isBot,
+      alive: p.alive,
       loadout: { ...p.loadout },
       kills: p.kills,
       deaths: p.deaths,

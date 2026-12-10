@@ -123,12 +123,26 @@ export interface PlayerLobbyInfo {
   team: TeamId;
   isHost: boolean;
   isBot: boolean;
+  alive?: boolean;
   loadout: Loadout;
   kills: number;
   deaths: number;
   assists: number;
   score: number;
   ping: number;
+}
+
+export interface RoomPeekInfo {
+  roomId: string;
+  roomName: string;
+  status: RoomStatus;
+  mode: GameMode;
+  mapId: MapId;
+  maxPerTeam: number;
+  alphaCount: number;
+  omegaCount: number;
+  alphaPlayers: string[];
+  omegaPlayers: string[];
 }
 
 export interface RoomSummary {

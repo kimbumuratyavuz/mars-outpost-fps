@@ -1,4 +1,4 @@
-import type { RoomSettings, RoomSummary, TeamId } from '../shared/types.js';
+import type { RoomPeekInfo, RoomSettings, RoomSummary, TeamId } from '../shared/types.js';
 import { GameRoom, type RoomEventSink } from './GameRoom.js';
 
 const ROOM_ID_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -42,13 +42,36 @@ export class RoomManager {
     return { ok: true, room };
   }
 
+  peekRoom(
+    roomIdInput: string,
+    sessionId: string
+  ): { ok: true; info: RoomPeekInfo } | { ok: false; error: string } {
+    const roomId = (roomIdInput || '').trim().toUpperCase();
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return { ok: false, error: `"${roomId}" ID'li oda bulunamadı.` };
+    }
+    const left = room.getKickCooldownSec(sessionId);
+    if (left > 0) {
+      return {
+        ok: false,
+        error: `Bu odadan atıldınız. ${left} saniye sonra tekrar deneyebilirsiniz.`,
+      };
+    }
+    if (room.isFull()) {
+      return { ok: false, error: 'Oda ve takımlar dolu (5v5). Odaya girilemez.' };
+    }
+    return { ok: true, info: room.getPeekInfo() };
+  }
+
   joinRoom(
     roomIdInput: string,
     playerId: string,
     sessionId: string,
     nickname: string,
-    preferredTeam?: TeamId
-  ): { ok: true; room: GameRoom } | { ok: false; error: string } {
+    preferredTeam?: TeamId,
+    strictTeam = false
+  ): { ok: true; room: GameRoom; playerAlive: boolean } | { ok: false; error: string } {
     const roomId = (roomIdInput || '').trim().toUpperCase();
     const room = this.rooms.get(roomId);
     if (!room) {
@@ -56,11 +79,11 @@ export class RoomManager {
     }
 
     this.leaveRoom(playerId);
-    const res = room.addPlayer(playerId, sessionId, nickname, preferredTeam);
+    const res = room.addPlayer(playerId, sessionId, nickname, preferredTeam, strictTeam);
     if (!res.ok) return res;
 
     this.playerToRoom.set(playerId, roomId);
-    return { ok: true, room };
+    return { ok: true, room, playerAlive: res.player.alive };
   }
 
   leaveRoom(playerId: string): string | null {
