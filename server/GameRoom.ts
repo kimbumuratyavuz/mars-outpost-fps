@@ -824,7 +824,7 @@ export class GameRoom {
                 : Math.round(90 * (1 - (d - BOMB_LETHAL_RADIUS) / Math.max(1, BOMB_EXPLODE_RADIUS - BOMB_LETHAL_RADIUS)));
             p.hp = Math.max(0, p.hp - dmg);
             if (!p.isBot) {
-              this.sink.emitToPlayer(p.id, 'combat:damageTaken', {
+              this.sink.emitToPlayer(p.id, 'combat:damage', {
                 attackerId: 'c4',
                 attackerPos: { x: b.pos.x, y: b.pos.y, z: b.pos.z },
                 damage: dmg,
@@ -837,6 +837,7 @@ export class GameRoom {
               p.animState = 'death';
               p.deaths += 1;
               this.sink.emitToRoom(this.roomId, 'combat:kill', {
+                id: `c4_${Date.now()}_${p.id}`,
                 killerId: 'c4',
                 killerName: 'C4 PATLAMA',
                 killerTeam: 'alpha',
@@ -845,6 +846,7 @@ export class GameRoom {
                 victimTeam: p.team,
                 weaponId: 'c4',
                 headshot: false,
+                timestamp: Date.now(),
               });
             }
           }

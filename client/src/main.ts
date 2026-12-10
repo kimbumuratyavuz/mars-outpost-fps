@@ -206,6 +206,8 @@ function pushKillFeed(entry: KillFeedEntry): void {
   const wShort =
     entry.weaponId === 'grenade'
       ? 'BOMBA'
+      : entry.weaponId === 'c4'
+      ? 'C4'
       : WEAPONS[entry.weaponId]?.shortName || entry.weaponId;
   const hs = entry.headshot ? ' 🎯HS' : '';
   item.innerHTML = `<span class="${kCls}">${escapeHtml(entry.killerName)}</span> <span class="muted">[${wShort}${hs}]</span> <span class="${vCls}">${escapeHtml(entry.victimName)}</span>`;
@@ -971,16 +973,20 @@ async function bootstrap(): Promise<void> {
         if (lastDeathInfo) {
           const killerSnap = snap.players.find((p) => p.id === lastDeathInfo!.killerId);
           const isGrenade = lastDeathInfo.weaponId === 'grenade';
-          const wDef = isGrenade ? null : WEAPONS[lastDeathInfo.weaponId];
+          const isC4 = lastDeathInfo.weaponId === 'c4';
+          const wDef = isGrenade || isC4 ? null : WEAPONS[lastDeathInfo.weaponId];
           const wImg = $<HTMLImageElement>('death-weapon-img');
-          const thumb = isGrenade
-            ? undefined
-            : engine.assets?.weaponThumbnails.get(lastDeathInfo.weaponId);
+          const thumb =
+            isGrenade || isC4
+              ? undefined
+              : engine.assets?.weaponThumbnails.get(lastDeathInfo.weaponId);
 
           $('death-title').textContent = lastDeathInfo.killerName;
           $('death-hs-badge').classList.toggle('hidden', !lastDeathInfo.headshot);
           $('death-weapon-name').textContent = isGrenade
             ? 'EL BOMBASI [G]'
+            : isC4
+            ? 'C4 PATLAMA'
             : wDef
             ? wDef.name
             : lastDeathInfo.weaponId;
