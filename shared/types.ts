@@ -2,7 +2,7 @@ export type TeamId = 'alpha' | 'omega';
 
 export type GameMode = 'tdm' | 'domination' | 'rounds' | 'bomb';
 
-export type MapId = 'mars_outpost' | 'ascent_station' | 'dust_colony';
+export type MapId = 'mars_outpost' | 'ascent_station' | 'dust_colony' | 'facility_bunker';
 
 export type RoomStatus = 'lobby' | 'playing' | 'ended';
 
