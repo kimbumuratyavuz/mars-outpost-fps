@@ -116,6 +116,15 @@ function pickGoalWaypoint(
   return tacticalIds[Math.floor(Math.random() * tacticalIds.length)];
 }
 
+function canBotStepTo(x: number, z: number, curY: number): number | null {
+  if (isDust2Blocked(x, z)) return null;
+  const fy = sampleDust2FloorY(x, z);
+  if (fy === null) return null;
+  // Never teleport upward onto rooftops or high ledges (>1.1m step-up)
+  if (fy > curY + 1.1) return null;
+  return fy;
+}
+
 export function stepBotAI(
   bot: BotEntity,
   dt: number,
@@ -215,10 +224,18 @@ export function stepBotAI(
 
     const mLen = Math.sqrt(mx * mx + mz * mz);
     if (mLen > 0.01) {
-      bot.pos.x += (mx / mLen) * moveSpeed * 0.75 * dt;
-      bot.pos.z += (mz / mLen) * moveSpeed * 0.75 * dt;
+      const snx = bot.pos.x + (mx / mLen) * moveSpeed * 0.75 * dt;
+      const snz = bot.pos.z + (mz / mLen) * moveSpeed * 0.75 * dt;
+      const sfy = canBotStepTo(snx, snz, bot.pos.y);
+      if (sfy !== null) {
+        bot.pos.x = snx;
+        bot.pos.z = snz;
+        bot.pos.y = sfy;
+        moved = true;
+      } else {
+        bot.strafeDir = -bot.strafeDir;
+      }
       resolvePlayerCollision(bot.pos, false, undefined, mapId);
-      moved = true;
     }
 
     const minIntervalMs = Math.max((60_000 / weapon.fireRateRpm) * 1.35, 160);
@@ -297,28 +314,28 @@ export function stepBotAI(
 
         const nx = bot.pos.x + (dx / dist) * moveSpeed * dt;
         const nz = bot.pos.z + (dz / dist) * moveSpeed * dt;
-        if (!isDust2Blocked(nx, nz)) {
+        const directY = canBotStepTo(nx, nz, bot.pos.y);
+        if (directY !== null) {
           bot.pos.x = nx;
           bot.pos.z = nz;
+          bot.pos.y = directY;
         } else {
-          // Slide around Dust 2 doorframe/wall
+          // Slide around Dust 2 doorframe/wall without climbing onto rooftops
           const px1 = bot.pos.x + (-dz / dist) * moveSpeed * dt;
           const pz1 = bot.pos.z + (dx / dist) * moveSpeed * dt;
           const px2 = bot.pos.x + (dz / dist) * moveSpeed * dt;
           const pz2 = bot.pos.z + (-dx / dist) * moveSpeed * dt;
-          if (!isDust2Blocked(px1, pz1)) {
+          const y1 = canBotStepTo(px1, pz1, bot.pos.y);
+          const y2 = canBotStepTo(px2, pz2, bot.pos.y);
+          if (y1 !== null) {
             bot.pos.x = px1;
             bot.pos.z = pz1;
-          } else if (!isDust2Blocked(px2, pz2)) {
+            bot.pos.y = y1;
+          } else if (y2 !== null) {
             bot.pos.x = px2;
             bot.pos.z = pz2;
+            bot.pos.y = y2;
           }
-        }
-        const fy = sampleDust2FloorY(bot.pos.x, bot.pos.z);
-        if (fy !== null) {
-          bot.pos.y = fy;
-        } else if (typeof wp.y === 'number') {
-          bot.pos.y += (wp.y - bot.pos.y) * Math.min(1, dt * 4.5);
         }
         resolvePlayerCollision(bot.pos, false, undefined, mapId);
         moved = true;
