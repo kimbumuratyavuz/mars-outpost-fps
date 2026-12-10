@@ -231,8 +231,8 @@ export function stepBotAI(
     let diff = targetYaw - bot.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    bot.yaw += diff * Math.min(1, dt * 8.5);
-    bot.pitch += (targetPitch - bot.pitch) * Math.min(1, dt * 8.5);
+    bot.yaw += diff * Math.min(1, dt * 5.2);
+    bot.pitch += (targetPitch - bot.pitch) * Math.min(1, dt * 5.2);
 
     if (now > bot.strafeSwitchAt) {
       bot.strafeDir = Math.random() < 0.5 ? -1 : 1;
@@ -273,19 +273,24 @@ export function stepBotAI(
       resolvePlayerCollision(bot.pos, false, undefined, mapId);
     }
 
-    const minIntervalMs = Math.max((60_000 / weapon.fireRateRpm) * 1.35, 160);
+    const minIntervalMs = Math.max((60_000 / weapon.fireRateRpm) * 1.85, 220);
     if (
-      Math.abs(diff) < 0.25 &&
+      Math.abs(diff) < 0.22 &&
       bot.reloadUntil <= now &&
       now - bot.lastShotAt >= minIntervalMs
     ) {
       if (bot.ammo > 0) {
         bot.ammo -= 1;
         bot.lastShotAt = now;
+        const botSpread = 0.085;
+        const rx = -Math.sin(bot.yaw) * Math.cos(bot.pitch) + (Math.random() - 0.5) * 2 * botSpread;
+        const ry = Math.sin(bot.pitch) + (Math.random() - 0.5) * 2 * botSpread;
+        const rz = -Math.cos(bot.yaw) * Math.cos(bot.pitch) + (Math.random() - 0.5) * 2 * botSpread;
+        const rLen = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1;
         const aimDir: Vec3 = {
-          x: -Math.sin(bot.yaw) * Math.cos(bot.pitch),
-          y: Math.sin(bot.pitch),
-          z: -Math.cos(bot.yaw) * Math.cos(bot.pitch),
+          x: rx / rLen,
+          y: ry / rLen,
+          z: rz / rLen,
         };
         onBotFire(bot, eyePos, aimDir);
         bot.animState = 'shoot';
