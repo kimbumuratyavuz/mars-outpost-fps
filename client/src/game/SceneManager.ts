@@ -143,7 +143,7 @@ export class SceneManager {
     }
 
     ctx.strokeStyle = t.gridColor;
-    ctx.lineWidth = map.id === 'ascent_station' ? 2 : 1;
+    ctx.lineWidth = 1;
     for (let g = 0; g <= 512; g += 64) {
       ctx.beginPath();
       ctx.moveTo(g, 0);
@@ -239,20 +239,8 @@ export class SceneManager {
     const trimMat = new THREE.MeshStandardMaterial({
       color: t.wallCapColor,
       roughness: 0.65,
-      metalness: map.id === 'mars_outpost' ? 0.3 : 0.08,
+      metalness: 0.08,
     });
-
-    // Add stone cobblestone courtyard plaza in Mid for Ascent Village
-    if (map.id === 'ascent_station') {
-      const plaza = new THREE.Mesh(
-        new THREE.PlaneGeometry(52, 62),
-        new THREE.MeshStandardMaterial({ color: 0xc2b59b, roughness: 0.92 })
-      );
-      plaza.rotation.x = -Math.PI / 2;
-      plaza.position.set(0, 0.02, 0);
-      plaza.receiveShadow = true;
-      this.environmentGroup.add(plaza);
-    }
 
     const addWall = (
       x: number,

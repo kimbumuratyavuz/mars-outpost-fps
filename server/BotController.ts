@@ -296,6 +296,9 @@ export function stepBotAI(
 
         bot.pos.x += (dx / dist) * moveSpeed * dt;
         bot.pos.z += (dz / dist) * moveSpeed * dt;
+        if (typeof wp.y === 'number') {
+          bot.pos.y += (wp.y - bot.pos.y) * Math.min(1, dt * 4.5);
+        }
         resolvePlayerCollision(bot.pos, false, undefined, mapId);
         moved = true;
       }

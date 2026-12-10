@@ -2,7 +2,7 @@ export type TeamId = 'alpha' | 'omega';
 
 export type GameMode = 'tdm' | 'domination' | 'rounds' | 'bomb';
 
-export type MapId = 'mars_outpost' | 'ascent_station' | 'dust_colony' | 'facility_bunker';
+export type MapId = 'de_dust2';
 
 export type RoomStatus = 'lobby' | 'playing' | 'ended';
 
@@ -18,7 +18,7 @@ export type WeaponId =
   | 'gun_a'
   | 'gun_b';
 
-export type KillWeaponId = WeaponId | 'grenade';
+export type KillWeaponId = WeaponId | 'grenade' | 'c4';
 
 export type AnimState =
   | 'idle'

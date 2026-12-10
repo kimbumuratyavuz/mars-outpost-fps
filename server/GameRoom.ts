@@ -83,7 +83,8 @@ const BOMB_PLANT_SEC = 3.0;
 const BOMB_DEFUSE_SEC = 4.2;
 const BOMB_FUSE_SEC = 35.0;
 const BOMB_DEFUSE_RADIUS = 2.6;
-const BOMB_EXPLODE_RADIUS = 18.0;
+const BOMB_LETHAL_RADIUS = 22.0;
+const BOMB_EXPLODE_RADIUS = 32.0;
 
 interface ServerPlayer {
   id: string;
@@ -569,7 +570,7 @@ export class GameRoom {
     }
 
     const modeChanged = patch.mode && patch.mode !== this.settings.mode;
-    if (patch.mode && (patch.mode === 'tdm' || patch.mode === 'domination' || patch.mode === 'rounds' || patch.mode === 'bomb')) {
+    if (patch.mode && (patch.mode === 'tdm' || patch.mode === 'rounds' || patch.mode === 'bomb')) {
       this.settings.mode = patch.mode;
       if (modeChanged && patch.scoreLimit === undefined && patch.timeLimitSec === undefined) {
         const def = MODE_DEFAULTS[patch.mode];
@@ -807,20 +808,44 @@ export class GameRoom {
           id: 'c4_blast',
           team: 'alpha',
           pos: { x: b.pos.x, y: b.pos.y + 0.4, z: b.pos.z },
-          radius: BOMB_EXPLODE_RADIUS,
+          radius: BOMB_LETHAL_RADIUS,
         });
         this.sink.emitToRoom(this.roomId, 'bomb:event', { type: 'exploded', siteId: b.siteId });
         for (const p of this.players.values()) {
           if (!p.alive) continue;
           const dx = p.pos.x - b.pos.x;
+          const dy = p.pos.y - b.pos.y;
           const dz = p.pos.z - b.pos.z;
-          const d = Math.sqrt(dx * dx + dz * dz);
-          if (d < BOMB_EXPLODE_RADIUS) {
-            const dmg = Math.round(160 * (1 - d / BOMB_EXPLODE_RADIUS));
+          const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d <= BOMB_EXPLODE_RADIUS) {
+            const dmg =
+              d <= BOMB_LETHAL_RADIUS
+                ? 999
+                : Math.round(90 * (1 - (d - BOMB_LETHAL_RADIUS) / Math.max(1, BOMB_EXPLODE_RADIUS - BOMB_LETHAL_RADIUS)));
             p.hp = Math.max(0, p.hp - dmg);
+            if (!p.isBot) {
+              this.sink.emitToPlayer(p.id, 'combat:damageTaken', {
+                attackerId: 'c4',
+                attackerPos: { x: b.pos.x, y: b.pos.y, z: b.pos.z },
+                damage: dmg,
+                headshot: false,
+                hp: p.hp,
+              });
+            }
             if (p.hp <= 0) {
               p.alive = false;
               p.animState = 'death';
+              p.deaths += 1;
+              this.sink.emitToRoom(this.roomId, 'combat:kill', {
+                killerId: 'c4',
+                killerName: 'C4 PATLAMA',
+                killerTeam: 'alpha',
+                victimId: p.id,
+                victimName: p.nickname,
+                victimTeam: p.team,
+                weaponId: 'c4',
+                headshot: false,
+              });
             }
           }
         }

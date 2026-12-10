@@ -348,20 +348,19 @@ test('All 3 larger distinct maps have zero blocked gaps, valid spawns/waypoints,
   }
 
   // Named region callouts check
-  assert.equal(getRegionAt({ x: 45, y: 0, z: -20 }, 'ascent_station')?.id, 'asc_market');
-  assert.equal(getRegionAt({ x: 55, y: 0, z: 10 }, 'dust_colony')?.id, 'd2_a_long');
-  assert.equal(getRegionAt({ x: 0, y: 0, z: -32 }, 'mars_outpost')?.id, 'site_a');
+  assert.equal(getRegionAt({ x: 36, y: 7.94, z: -36 }, 'de_dust2')?.id, 'site_a');
+  assert.equal(getRegionAt({ x: -31, y: 5.5, z: -36 }, 'de_dust2')?.id, 'site_b');
 
   const { manager } = createTestHarness();
-  const created = manager.createRoom('h1', 'sh1', 'MapHost', { mapId: 'ascent_station' });
+  const created = manager.createRoom('h1', 'sh1', 'MapHost', { mapId: 'de_dust2' });
   assert.equal(created.ok, true);
   if (!created.ok) return;
-  assert.equal(created.room.settings.mapId, 'ascent_station');
+  assert.equal(created.room.settings.mapId, 'de_dust2');
 
-  const updated = created.room.updateSettings('h1', { mapId: 'dust_colony' });
+  const updated = created.room.updateSettings('h1', { mapId: 'de_dust2' });
   assert.equal(updated.ok, true);
-  assert.equal(created.room.settings.mapId, 'dust_colony');
-  assert.equal(created.room.zones[0].label, 'A · Dust A Site');
+  assert.equal(created.room.settings.mapId, 'de_dust2');
+  assert.equal(created.room.zones[0].label, 'A · Bomba Bölgesi');
 
   manager.disposeAll();
 });
