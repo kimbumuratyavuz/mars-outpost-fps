@@ -1356,16 +1356,29 @@ export class GameRoom {
 
     p.animState = input.animState || 'idle';
 
-    // Record lag compensation history (keep last 300ms)
+    // Record lag compensation history (keep last 650ms for smooth interpolated rewind)
     const now = Date.now();
-    p.history.push({
-      time: now,
-      x: p.pos.x,
-      y: p.pos.y,
-      z: p.pos.z,
-      crouching: p.crouching,
-    });
-    while (p.history.length > 12 || (p.history.length > 1 && now - p.history[0].time > 320)) {
+    this.recordHistorySample(p, now);
+  }
+
+  private recordHistorySample(p: ServerPlayer, now: number): void {
+    const last = p.history.length > 0 ? p.history[p.history.length - 1] : null;
+    if (last && now - last.time < 15) {
+      last.time = now;
+      last.x = p.pos.x;
+      last.y = p.pos.y;
+      last.z = p.pos.z;
+      last.crouching = p.crouching;
+    } else {
+      p.history.push({
+        time: now,
+        x: p.pos.x,
+        y: p.pos.y,
+        z: p.pos.z,
+        crouching: p.crouching,
+      });
+    }
+    while (p.history.length > 22 || (p.history.length > 2 && now - p.history[0].time > 650)) {
       p.history.shift();
     }
   }
@@ -1720,20 +1733,50 @@ export class GameRoom {
     }
   }
 
-  private getLagCompensatedPos(target: ServerPlayer, rewindMs: number): { pos: Vec3; crouching: boolean } {
-    if (target.isBot || target.history.length === 0 || rewindMs <= 0) {
+  private getLagCompensatedPos(
+    target: ServerPlayer,
+    rewindMs: number,
+    now = Date.now()
+  ): { pos: Vec3; crouching: boolean } {
+    if (target.history.length === 0 || rewindMs <= 0) {
       return { pos: target.pos, crouching: target.crouching };
     }
-    const targetTime = Date.now() - Math.min(220, rewindMs);
-    for (let i = target.history.length - 1; i >= 0; i--) {
-      const sample = target.history[i];
-      if (sample.time <= targetTime) {
+    const clampedRewind = Math.min(300, Math.max(0, rewindMs));
+    const targetTime = now - clampedRewind;
+
+    // Interpolate between newest history sample and live position if targetTime is after newest sample
+    const newest = target.history[target.history.length - 1];
+    if (targetTime >= newest.time) {
+      const span = Math.max(1, now - newest.time);
+      const u = Math.max(0, Math.min(1, (targetTime - newest.time) / span));
+      return {
+        pos: {
+          x: newest.x + (target.pos.x - newest.x) * u,
+          y: newest.y + (target.pos.y - newest.y) * u,
+          z: newest.z + (target.pos.z - newest.z) * u,
+        },
+        crouching: u >= 0.5 ? target.crouching : newest.crouching,
+      };
+    }
+
+    // Linearly interpolate between bracketing history samples
+    for (let i = target.history.length - 2; i >= 0; i--) {
+      const a = target.history[i];
+      const b = target.history[i + 1];
+      if (a.time <= targetTime && targetTime <= b.time) {
+        const span = Math.max(1, b.time - a.time);
+        const u = Math.max(0, Math.min(1, (targetTime - a.time) / span));
         return {
-          pos: { x: sample.x, y: sample.y, z: sample.z },
-          crouching: sample.crouching,
+          pos: {
+            x: a.x + (b.x - a.x) * u,
+            y: a.y + (b.y - a.y) * u,
+            z: a.z + (b.z - a.z) * u,
+          },
+          crouching: u >= 0.5 ? b.crouching : a.crouching,
         };
       }
     }
+
     const oldest = target.history[0];
     return {
       pos: { x: oldest.x, y: oldest.y, z: oldest.z },
@@ -1774,18 +1817,45 @@ export class GameRoom {
     shooter.ammoByWeapon[weaponId] = ammo - 1;
     shooter.lastShotAt = now;
 
-    // Server-anchored eye origin (small allowance toward client origin for peeking smoothness)
+    // Server-anchored eye origin with safe corner-peek reconciliation (prevents wall-clipping stale shots!)
     const eyeH = shooter.crouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
     const serverOrigin: Vec3 = {
       x: shooter.pos.x,
       y: shooter.pos.y + eyeH,
       z: shooter.pos.z,
     };
+    let shotOrigin: Vec3 = serverOrigin;
+    if (
+      input.origin &&
+      Number.isFinite(input.origin.x) &&
+      Number.isFinite(input.origin.y) &&
+      Number.isFinite(input.origin.z)
+    ) {
+      let ox = input.origin.x - serverOrigin.x;
+      const oy = Math.max(-0.40, Math.min(0.40, input.origin.y - serverOrigin.y));
+      let oz = input.origin.z - serverOrigin.z;
+      const hDist = Math.sqrt(ox * ox + oz * oz);
+      if (hDist > 0.75) {
+        const sc = 0.75 / hDist;
+        ox *= sc;
+        oz *= sc;
+      }
+      const candidate: Vec3 = {
+        x: serverOrigin.x + ox,
+        y: serverOrigin.y + oy,
+        z: serverOrigin.z + oz,
+      };
+      if (hDist < 0.05 || hasLineOfSight(serverOrigin, candidate, this.settings.mapId)) {
+        shotOrigin = candidate;
+      }
+    }
 
-    const rewindMs = Math.min(200, Math.max(0, shooter.ping * 0.5));
+    // Account for half RTT + client interpolation buffer (~68ms) across BOTH humans and bots
+    const interpCompensationMs = 68;
+    const rewindMs = Math.min(300, Math.max(0, shooter.ping * 0.5 + interpCompensationMs));
     const targets: CombatTarget[] = [];
     for (const other of this.players.values()) {
-      const comp = this.getLagCompensatedPos(other, rewindMs);
+      const comp = this.getLagCompensatedPos(other, rewindMs, now);
       targets.push({
         id: other.id,
         team: other.team,
@@ -1798,7 +1868,7 @@ export class GameRoom {
     const res = resolveAuthoritativeShot(
       shooter.id,
       shooter.team,
-      serverOrigin,
+      shotOrigin,
       input.dir,
       weapon,
       !!input.ads,
@@ -1807,7 +1877,7 @@ export class GameRoom {
       this.settings.mapId
     );
 
-    this.applyShotResults(shooter, serverOrigin, weaponId, res);
+    this.applyShotResults(shooter, shotOrigin, weaponId, res);
   }
 
   private applyShotResults(
@@ -2135,6 +2205,13 @@ export class GameRoom {
       p.yaw = p.botAI.yaw;
       p.pitch = p.botAI.pitch;
       p.animState = p.botAI.animState;
+    }
+
+    // Record lag compensation history for ALL alive players (both bots and humans) every tick!
+    for (const p of this.players.values()) {
+      if (p.alive) {
+        this.recordHistorySample(p, now);
+      }
     }
 
     // 3. Mode-specific timers & scoring
