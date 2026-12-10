@@ -184,8 +184,8 @@ export function getRegionAt(pos: Vec3, mapId: MapId = DEFAULT_MAP_ID): MapRegion
 export function isNearTeamSpawn(
   pos: Vec3,
   team: TeamId,
-  radius = 16,
-  mapId: MapId = DEFAULT_MAP_ID
+  mapId: MapId = DEFAULT_MAP_ID,
+  radius = 16
 ): boolean {
   const spawns = getMap(mapId).spawnPoints[team];
   const r2 = radius * radius;
