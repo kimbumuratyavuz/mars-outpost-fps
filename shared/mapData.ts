@@ -268,12 +268,20 @@ export function raycastWorld(
       const px = origin.x + dir.x * d;
       const py = origin.y + dir.y * d;
       const pz = origin.z + dir.z * d;
+      // Only block on thick solid walls (so narrow doorways and low ledges never eat bullets!)
       if (isDust2Blocked(px, pz)) {
-        closest = d;
-        break;
+        let wallNeighbors = 0;
+        if (isDust2Blocked(px + 1, pz)) wallNeighbors++;
+        if (isDust2Blocked(px - 1, pz)) wallNeighbors++;
+        if (isDust2Blocked(px, pz + 1)) wallNeighbors++;
+        if (isDust2Blocked(px, pz - 1)) wallNeighbors++;
+        if (wallNeighbors >= 3) {
+          closest = d;
+          break;
+        }
       }
       const fy = sampleDust2FloorY(px, pz);
-      if (fy !== null && py < fy) {
+      if (fy !== null && py < fy - 0.15) {
         closest = d;
         break;
       }
@@ -305,30 +313,31 @@ export function raycastPlayerHitbox(
   crouching: boolean,
   maxDist: number
 ): { dist: number; headshot: boolean } | null {
-  const totalH = crouching ? PLAYER_CROUCH_HEIGHT : PLAYER_HEIGHT;
-  const headMinY = playerPos.y + totalH - 0.42;
+  // Match Godot RemotePlayer3D mannequin height (CHARACTER_SCALE 1.08 -> 2.38m tall)
+  const totalH = crouching ? 1.65 : 2.38;
+  const headMinY = playerPos.y + totalH - 0.58;
   const headBox: AABB = {
-    minX: playerPos.x - 0.28,
-    maxX: playerPos.x + 0.28,
+    minX: playerPos.x - 0.44,
+    maxX: playerPos.x + 0.44,
     minY: headMinY,
-    maxY: playerPos.y + totalH + 0.06,
-    minZ: playerPos.z - 0.28,
-    maxZ: playerPos.z + 0.28,
+    maxY: playerPos.y + totalH + 0.12,
+    minZ: playerPos.z - 0.44,
+    maxZ: playerPos.z + 0.44,
   };
 
   const bodyBox: AABB = {
-    minX: playerPos.x - 0.42,
-    maxX: playerPos.x + 0.42,
-    minY: playerPos.y,
-    maxY: headMinY,
-    minZ: playerPos.z - 0.42,
-    maxZ: playerPos.z + 0.42,
+    minX: playerPos.x - 0.56,
+    maxX: playerPos.x + 0.56,
+    minY: playerPos.y - 0.08,
+    maxY: headMinY + 0.06,
+    minZ: playerPos.z - 0.56,
+    maxZ: playerPos.z + 0.56,
   };
 
   const headHit = raycastAABB(origin, dir, headBox, maxDist);
   const bodyHit = raycastAABB(origin, dir, bodyBox, maxDist);
 
-  if (headHit !== null && (bodyHit === null || headHit <= bodyHit + 0.15)) {
+  if (headHit !== null && (bodyHit === null || headHit <= bodyHit + 0.18)) {
     return { dist: headHit, headshot: true };
   }
   if (bodyHit !== null) {
