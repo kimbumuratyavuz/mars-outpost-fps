@@ -156,6 +156,8 @@ function isSmokeBlockingRay(
   return false;
 }
 
+const botStuckState = new Map<string, { pos: Vec3; checkAt: number; unstuckUntil: number; dirX: number; dirZ: number }>();
+
 export function stepBotAI(
   bot: BotEntity,
   dt: number,
@@ -334,7 +336,50 @@ export function stepBotAI(
   }
 
   if (bot.path.length > 0) {
-    const wp = waypoints[bot.path[0]];
+    let st = botStuckState.get(bot.id);
+    if (!st) {
+      st = { pos: { ...bot.pos }, checkAt: now + 650, unstuckUntil: 0, dirX: 0, dirZ: 0 };
+      botStuckState.set(bot.id, st);
+    }
+    if (now >= st.checkAt) {
+      const sdx = bot.pos.x - st.pos.x;
+      const sdz = bot.pos.z - st.pos.z;
+      if (sdx * sdx + sdz * sdz < 0.42 * 0.42) {
+        let bestX = Math.cos(Math.random() * Math.PI * 2);
+        let bestZ = Math.sin(Math.random() * Math.PI * 2);
+        for (let a = 0; a < 8; a++) {
+          const ang = (a * Math.PI) / 4 + Math.random() * 0.25;
+          const cx = Math.cos(ang);
+          const cz = Math.sin(ang);
+          if (canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + cx * 1.15, bot.pos.z + cz * 1.15, bot.pos.y) !== null) {
+            bestX = cx;
+            bestZ = cz;
+            break;
+          }
+        }
+        st.dirX = bestX;
+        st.dirZ = bestZ;
+        st.unstuckUntil = now + 750;
+        bot.path = [];
+        bot.nextDecisionAt = 0;
+      }
+      st.pos = { ...bot.pos };
+      st.checkAt = now + 650;
+    }
+
+    if (now < st.unstuckUntil) {
+      const ux = bot.pos.x + st.dirX * moveSpeed * dt;
+      const uz = bot.pos.z + st.dirZ * moveSpeed * dt;
+      const uy = canBotStepTo(bot.pos.x, bot.pos.z, ux, uz, bot.pos.y);
+      if (uy !== null) {
+        bot.pos.x = ux;
+        bot.pos.z = uz;
+        bot.pos.y = uy;
+      }
+      resolvePlayerCollision(bot.pos, false, undefined, mapId);
+      moved = true;
+    } else {
+      const wp = waypoints[bot.path[0]];
     if (!wp) {
       bot.path.shift();
     } else {
@@ -380,6 +425,7 @@ export function stepBotAI(
         resolvePlayerCollision(bot.pos, false, undefined, mapId);
         moved = true;
       }
+    }
     }
   }
 
