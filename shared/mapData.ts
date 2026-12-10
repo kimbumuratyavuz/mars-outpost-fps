@@ -11,6 +11,7 @@ import {
   type TeamId,
   type Vec3,
 } from './types.js';
+import { isDust2Blocked, sampleDust2FloorY } from './dust2Grid.js';
 
 export interface Waypoint {
   id: number;
@@ -261,6 +262,25 @@ export function raycastWorld(
   const colliders = getMap(mapId).colliders;
   let closest = maxDist;
 
+  if (mapId === 'de_dust2') {
+    const step = 0.75;
+    for (let d = step; d < closest; d += step) {
+      const px = origin.x + dir.x * d;
+      const py = origin.y + dir.y * d;
+      const pz = origin.z + dir.z * d;
+      if (isDust2Blocked(px, pz)) {
+        closest = d;
+        break;
+      }
+      const fy = sampleDust2FloorY(px, pz);
+      if (fy !== null && py < fy) {
+        closest = d;
+        break;
+      }
+    }
+    return closest;
+  }
+
   if (dir.y < -1e-6 && origin.y > 0) {
     const tGround = -origin.y / dir.y;
     if (tGround >= 0 && tGround < closest) {
@@ -339,6 +359,17 @@ export function resolvePlayerCollision(
   if (pos.x > limX) pos.x = limX;
   if (pos.z < -limZ) pos.z = -limZ;
   if (pos.z > limZ) pos.z = limZ;
+
+  if (mapId === 'de_dust2') {
+    const fy = sampleDust2FloorY(pos.x, pos.z);
+    if (fy !== null) {
+      if (pos.y <= fy + 0.35 || pos.y < 0.5) {
+        pos.y = fy;
+        grounded = true;
+      }
+    }
+    return grounded;
+  }
 
   for (let iter = 0; iter < 2; iter++) {
     for (let i = 0; i < colliders.length; i++) {

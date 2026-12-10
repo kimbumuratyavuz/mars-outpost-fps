@@ -5,6 +5,7 @@ import {
   resolvePlayerCollision,
   type Waypoint,
 } from '../shared/mapData.js';
+import { isDust2Blocked, sampleDust2FloorY } from '../shared/dust2Grid.js';
 import {
   PLAYER_EYE_HEIGHT,
   type AnimState,
@@ -294,9 +295,29 @@ export function stepBotAI(
         bot.yaw += diff * Math.min(1, dt * 7);
         bot.pitch *= Math.max(0, 1 - dt * 6);
 
-        bot.pos.x += (dx / dist) * moveSpeed * dt;
-        bot.pos.z += (dz / dist) * moveSpeed * dt;
-        if (typeof wp.y === 'number') {
+        const nx = bot.pos.x + (dx / dist) * moveSpeed * dt;
+        const nz = bot.pos.z + (dz / dist) * moveSpeed * dt;
+        if (!isDust2Blocked(nx, nz)) {
+          bot.pos.x = nx;
+          bot.pos.z = nz;
+        } else {
+          // Slide around Dust 2 doorframe/wall
+          const px1 = bot.pos.x + (-dz / dist) * moveSpeed * dt;
+          const pz1 = bot.pos.z + (dx / dist) * moveSpeed * dt;
+          const px2 = bot.pos.x + (dz / dist) * moveSpeed * dt;
+          const pz2 = bot.pos.z + (-dx / dist) * moveSpeed * dt;
+          if (!isDust2Blocked(px1, pz1)) {
+            bot.pos.x = px1;
+            bot.pos.z = pz1;
+          } else if (!isDust2Blocked(px2, pz2)) {
+            bot.pos.x = px2;
+            bot.pos.z = pz2;
+          }
+        }
+        const fy = sampleDust2FloorY(bot.pos.x, bot.pos.z);
+        if (fy !== null) {
+          bot.pos.y = fy;
+        } else if (typeof wp.y === 'number') {
           bot.pos.y += (wp.y - bot.pos.y) * Math.min(1, dt * 4.5);
         }
         resolvePlayerCollision(bot.pos, false, undefined, mapId);

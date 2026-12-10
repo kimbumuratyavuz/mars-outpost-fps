@@ -949,7 +949,7 @@ export class GameRoom {
     // Validate finite numbers and basic anti-teleport clamp
     const nextPos: Vec3 = {
       x: Number.isFinite(input.x) ? input.x : p.pos.x,
-      y: Number.isFinite(input.y) ? Math.max(0, Math.min(6, input.y)) : p.pos.y,
+      y: Number.isFinite(input.y) ? Math.max(0.2, Math.min(18, input.y)) : p.pos.y,
       z: Number.isFinite(input.z) ? input.z : p.pos.z,
     };
 
