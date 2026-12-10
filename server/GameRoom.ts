@@ -909,7 +909,7 @@ export class GameRoom {
         const site = this.findBombSite(act.pos) || 'A';
         b.status = 'planted';
         b.siteId = site;
-        b.pos = { x: act.pos.x, y: 0, z: act.pos.z };
+        b.pos = { x: act.pos.x, y: act.pos.y, z: act.pos.z };
         b.timerSec = BOMB_FUSE_SEC;
         b.maxTimerSec = BOMB_FUSE_SEC;
         b.actorId = '';
