@@ -1111,8 +1111,13 @@ export class GameRoom {
         p.weaponId = 'gun_a';
         p.alive = false;
       } else {
-        p.hasPrimary = true;
-        p.weaponId = p.loadout.primary;
+        if (p.isBot) {
+          p.hasPrimary = true;
+          p.weaponId = p.loadout.primary;
+        } else {
+          p.hasPrimary = false;
+          p.weaponId = p.loadout.secondary;
+        }
       }
     }
 
@@ -1215,8 +1220,13 @@ export class GameRoom {
         if (p.isBot) this.botAutoBuyCS(p);
         p.weaponId = p.hasPrimary ? p.loadout.primary : p.loadout.secondary;
       } else {
-        p.hasPrimary = true;
-        p.weaponId = p.loadout.primary;
+        if (p.isBot) {
+          p.hasPrimary = true;
+          p.weaponId = p.loadout.primary;
+        } else {
+          p.hasPrimary = false;
+          p.weaponId = p.loadout.secondary;
+        }
         p.grenades = STARTING_GRENADES;
         p.smokes = STARTING_SMOKES;
         p.flashes = STARTING_FLASHES;
@@ -2326,7 +2336,8 @@ export class GameRoom {
         p.crouching = false;
         p.respawnAt = 0;
         p.spawnedAt = now;
-        p.weaponId = p.loadout.primary;
+        p.hasPrimary = p.isBot ? true : false;
+        p.weaponId = p.isBot ? p.loadout.primary : p.loadout.secondary;
         p.grenades = STARTING_GRENADES;
         p.smokes = STARTING_SMOKES;
         p.flashes = STARTING_FLASHES;
