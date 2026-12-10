@@ -236,6 +236,7 @@ export interface PlayerNetState {
   money?: number;
   grenades: number;
   smokes?: number;
+  refundable?: string[];
   canBuyWeapon: boolean;
   buyTimeLeftSec: number;
   animState: AnimState;

@@ -112,6 +112,21 @@ const SMOKE_PRICE = 300;
 const SMOKE_RADIUS = 4.8;
 const SMOKE_DURATION_SEC = 16.0;
 
+interface BoughtSlotRecord {
+  item: WeaponId;
+  cost: number;
+  prevItem: WeaponId;
+  prevHasPrimary: boolean;
+  prevAmmo: number;
+}
+
+interface BoughtThisRound {
+  primary?: BoughtSlotRecord;
+  secondary?: BoughtSlotRecord;
+  he: number;
+  smoke: number;
+}
+
 interface ServerPlayer {
   id: string;
   sessionId: string;
@@ -124,6 +139,7 @@ interface ServerPlayer {
   money: number;
   grenades: number;
   smokes: number;
+  boughtThisRound: BoughtThisRound;
   lastGrenadeAt: number;
   ammoByWeapon: Record<string, number>;
   reloadUntil: number;
@@ -422,6 +438,7 @@ export class GameRoom {
       money: CS_START_MONEY,
       grenades: STARTING_GRENADES,
       smokes: STARTING_SMOKES,
+      boughtThisRound: { he: 0, smoke: 0 },
       lastGrenadeAt: 0,
       ammoByWeapon: this.createAmmoMap(loadout),
       reloadUntil: 0,
@@ -602,6 +619,7 @@ export class GameRoom {
       money: CS_START_MONEY,
       grenades: STARTING_GRENADES,
       smokes: STARTING_SMOKES,
+      boughtThisRound: { he: 0, smoke: 0 },
       lastGrenadeAt: 0,
       ammoByWeapon: this.createAmmoMap(loadout),
       reloadUntil: 0,
@@ -756,6 +774,15 @@ export class GameRoom {
     return true;
   }
 
+  private getRefundableIds(p: ServerPlayer): string[] {
+    const out: string[] = [];
+    if (p.boughtThisRound.primary) out.push(p.boughtThisRound.primary.item);
+    if (p.boughtThisRound.secondary) out.push(p.boughtThisRound.secondary.item);
+    if (p.boughtThisRound.he > 0 && p.grenades > 0) out.push('he');
+    if (p.boughtThisRound.smoke > 0 && p.smokes > 0) out.push('smoke');
+    return out;
+  }
+
   handleBuyItem(playerId: string, itemId: string): boolean {
     const p = this.players.get(playerId);
     if (!p || p.isBot) return false;
@@ -772,8 +799,35 @@ export class GameRoom {
     }
 
     if (itemId === 'he' || itemId === 'smoke') {
-      const maxCap = isEcon ? 1 : 2;
       const cur = itemId === 'he' ? p.grenades : p.smokes;
+      const boughtCnt = itemId === 'he' ? p.boughtThisRound.he : p.boughtThisRound.smoke;
+      if (isEcon && boughtCnt > 0 && cur > 0) {
+        const refund = itemId === 'he' ? HE_PRICE : SMOKE_PRICE;
+        if (itemId === 'he') {
+          p.grenades = Math.max(0, p.grenades - 1);
+          p.boughtThisRound.he = Math.max(0, p.boughtThisRound.he - 1);
+        } else {
+          p.smokes = Math.max(0, p.smokes - 1);
+          p.boughtThisRound.smoke = Math.max(0, p.boughtThisRound.smoke - 1);
+        }
+        p.money = Math.min(CS_MAX_MONEY, p.money + refund);
+        this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
+          loadout: { ...p.loadout },
+          weaponId: p.weaponId,
+          ammo: p.ammoByWeapon[p.weaponId] ?? WEAPONS[p.weaponId].magSize,
+          hasPrimary: p.hasPrimary,
+          money: p.money,
+          grenades: p.grenades,
+          smokes: p.smokes,
+          refundable: this.getRefundableIds(p),
+          refundedItem: itemId,
+          refundAmount: refund,
+          immediate: false,
+        });
+        return true;
+      }
+
+      const maxCap = isEcon ? 1 : 2;
       if (cur >= maxCap) {
         this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
           reason: `Zaten maksimum ${itemId === 'he' ? 'el bombası' : 'smoke'} taşıyorsun!`,
@@ -787,7 +841,11 @@ export class GameRoom {
         });
         return false;
       }
-      if (isEcon) p.money = Math.max(0, p.money - cost);
+      if (isEcon) {
+        p.money = Math.max(0, p.money - cost);
+        if (itemId === 'he') p.boughtThisRound.he += 1;
+        else p.boughtThisRound.smoke += 1;
+      }
       if (itemId === 'he') p.grenades += 1;
       else p.smokes += 1;
 
@@ -799,6 +857,7 @@ export class GameRoom {
         money: p.money,
         grenades: p.grenades,
         smokes: p.smokes,
+        refundable: this.getRefundableIds(p),
         boughtItem: itemId,
         immediate: false,
       });
@@ -814,22 +873,77 @@ export class GameRoom {
       return false;
     }
 
+    // Refund if clicking again on a weapon bought this round (or clicking preserved pre-round weapon)!
+    const existingRec = def.slot === 'primary' ? p.boughtThisRound.primary : p.boughtThisRound.secondary;
+    const clickingPrev =
+      !!existingRec &&
+      existingRec.prevItem === itemId &&
+      (def.slot === 'secondary' || existingRec.prevHasPrimary);
+    if (isEcon && existingRec && (existingRec.item === itemId || clickingPrev)) {
+      const refund = existingRec.cost;
+      const refundedWid = existingRec.item;
+      p.money = Math.min(CS_MAX_MONEY, p.money + refund);
+      if (def.slot === 'primary') {
+        p.hasPrimary = existingRec.prevHasPrimary;
+        if (existingRec.prevHasPrimary) {
+          p.loadout.primary = existingRec.prevItem;
+          p.ammoByWeapon[existingRec.prevItem] = existingRec.prevAmmo;
+          p.weaponId = existingRec.prevItem;
+        } else {
+          p.weaponId = p.loadout.secondary;
+        }
+        delete p.boughtThisRound.primary;
+      } else {
+        p.loadout.secondary = existingRec.prevItem;
+        p.ammoByWeapon[existingRec.prevItem] = existingRec.prevAmmo;
+        p.weaponId = p.hasPrimary ? p.loadout.primary : existingRec.prevItem;
+        delete p.boughtThisRound.secondary;
+      }
+      p.reloadUntil = 0;
+      this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
+        loadout: { ...p.loadout },
+        weaponId: p.weaponId,
+        ammo: p.ammoByWeapon[p.weaponId] ?? WEAPONS[p.weaponId].magSize,
+        hasPrimary: p.hasPrimary,
+        money: p.money,
+        grenades: p.grenades,
+        smokes: p.smokes,
+        refundable: this.getRefundableIds(p),
+        refundedItem: refundedWid,
+        refundAmount: refund,
+        immediate: true,
+      });
+      this.broadcastRoomState();
+      return true;
+    }
+
     const alreadyOwned =
       (def.slot === 'primary' && p.hasPrimary && p.loadout.primary === itemId) ||
       (def.slot === 'secondary' && p.loadout.secondary === itemId);
     const cost = !isEcon || alreadyOwned ? 0 : def.price;
-    if (isEcon && p.money < cost) {
+
+    let prevCredit = 0;
+    let prevItem: WeaponId = p.loadout[def.slot];
+    let prevHasPrimary = p.hasPrimary;
+    let prevAmmo = p.ammoByWeapon[prevItem] ?? WEAPONS[prevItem].magSize;
+    if (isEcon && existingRec && !alreadyOwned) {
+      prevCredit = existingRec.cost;
+      prevItem = existingRec.prevItem;
+      prevHasPrimary = existingRec.prevHasPrimary;
+      prevAmmo = existingRec.prevAmmo;
+    }
+
+    if (isEcon && p.money + prevCredit < cost) {
       this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
         reason: `Yetersiz para! ($${cost} gerekli)`,
       });
       return false;
     }
-    if (isEcon) p.money = Math.max(0, p.money - cost);
-
-    if (this.status === 'playing' && def.slot === 'primary' && p.hasPrimary && p.loadout.primary !== itemId) {
-      const oldP = p.loadout.primary;
-      const oldA = p.ammoByWeapon[oldP] ?? WEAPONS[oldP].magSize;
-      this.spawnDroppedWeapon(oldP, oldA, p.pos, p.yaw);
+    if (isEcon && !alreadyOwned) {
+      p.money = Math.max(0, Math.min(CS_MAX_MONEY, p.money + prevCredit - cost));
+      const newRec: BoughtSlotRecord = { item: itemId, cost, prevItem, prevHasPrimary, prevAmmo };
+      if (def.slot === 'primary') p.boughtThisRound.primary = newRec;
+      else p.boughtThisRound.secondary = newRec;
     }
 
     p.loadout[def.slot] = itemId;
@@ -846,6 +960,7 @@ export class GameRoom {
       money: p.money,
       grenades: p.grenades,
       smokes: p.smokes,
+      refundable: this.getRefundableIds(p),
       boughtItem: itemId,
       immediate: true,
     });
@@ -964,6 +1079,7 @@ export class GameRoom {
       p.crouching = false;
       p.respawnAt = 0;
       p.spawnedAt = Date.now();
+      p.boughtThisRound = { he: 0, smoke: 0 };
       if (isEcon) {
         if (!survived) {
           p.hasPrimary = false;
@@ -1289,8 +1405,13 @@ export class GameRoom {
     const ny = dir.y / len;
     const nz = dir.z / len;
 
-    if (gtype === 'smoke') p.smokes -= 1;
-    else p.grenades -= 1;
+    if (gtype === 'smoke') {
+      p.smokes -= 1;
+      if (p.boughtThisRound.smoke > 0) p.boughtThisRound.smoke -= 1;
+    } else {
+      p.grenades -= 1;
+      if (p.boughtThisRound.he > 0) p.boughtThisRound.he -= 1;
+    }
     p.lastGrenadeAt = now;
 
     const eyeH = p.crouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
@@ -2175,6 +2296,7 @@ export class GameRoom {
         money: p.money,
         grenades: p.grenades,
         smokes: p.smokes,
+        refundable: buyInfo.canBuy ? this.getRefundableIds(p) : [],
         canBuyWeapon: buyInfo.canBuy,
         buyTimeLeftSec: buyInfo.timeLeftSec,
         animState: p.animState,
