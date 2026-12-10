@@ -4,7 +4,7 @@ export interface WeaponDef {
   id: WeaponId;
   name: string;
   shortName: string;
-  slot: 'primary' | 'secondary';
+  slot: 'primary' | 'secondary' | 'melee';
   category: string;
   description: string;
   fbxFile: string;
@@ -24,7 +24,7 @@ export interface WeaponDef {
   recoilPitch: number;
   recoilKickZ: number;
   tracerColor: number;
-  soundType: 'ar' | 'smg' | 'shotgun' | 'sniper' | 'heavy' | 'pistol' | 'magnum';
+  soundType: 'ar' | 'smg' | 'shotgun' | 'sniper' | 'heavy' | 'pistol' | 'magnum' | 'knife';
   /** Target visual length in meters for 1st-person viewmodel normalization */
   vmLength: number;
   /** Target visual length in meters for 3rd-person character hand normalization */
@@ -269,6 +269,35 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     price: 650,
     team: 'both',
   },
+  knife: {
+    id: 'knife',
+    name: 'Taktik Bıçak',
+    shortName: 'BIÇAK',
+    slot: 'melee',
+    category: 'Yakın Dövüş',
+    description: 'En yüksek koşu hızı ve sessiz yakın mesafe saldırısı.',
+    fbxFile: '',
+    damage: 55,
+    headshotMultiplier: 1.85,
+    pellets: 1,
+    fireRateRpm: 115,
+    magSize: 1,
+    reloadTimeSec: 0.5,
+    spreadHip: 0.0,
+    spreadAds: 0.0,
+    adsFov: 75,
+    automatic: false,
+    range: 2.65,
+    moveSpeedMult: 1.14,
+    recoilPitch: 0.008,
+    recoilKickZ: 0.02,
+    tracerColor: 0xffffff,
+    soundType: 'knife',
+    vmLength: 0.34,
+    tpLength: 0.42,
+    price: 0,
+    team: 'both',
+  },
 };
 
 export const PRIMARY_WEAPONS: WeaponDef[] = Object.values(WEAPONS).filter(
@@ -279,7 +308,9 @@ export const SECONDARY_WEAPONS: WeaponDef[] = Object.values(WEAPONS).filter(
   (w) => w.slot === 'secondary'
 );
 
-export const ALL_WEAPON_IDS: WeaponId[] = Object.keys(WEAPONS) as WeaponId[];
+export const ALL_WEAPON_IDS: WeaponId[] = (Object.keys(WEAPONS) as WeaponId[]).filter(
+  (id) => id !== 'knife'
+);
 
 export const DEFAULT_LOADOUT: Loadout = {
   primary: 'ar_a',

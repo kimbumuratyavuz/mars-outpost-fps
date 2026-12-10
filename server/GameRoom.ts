@@ -86,15 +86,18 @@ interface ServerDroppedWeapon {
 
 const STARTING_GRENADES = 0;
 const STARTING_SMOKES = 0;
+const STARTING_FLASHES = 0;
 const GRENADE_FUSE_SEC = 1.8;
 const GRENADE_RADIUS = 8.5;
 const GRENADE_MAX_DAMAGE = 115;
+const FLASH_RADIUS = 18.0;
 const BUY_WINDOW_MS = 18_000;
 const BUY_ZONE_RADIUS = 18;
 const DROPPED_WEAPON_TTL_SEC = 15;
 const PICKUP_RADIUS = 2.6;
 const BOMB_PLANT_SEC = 3.0;
-const BOMB_DEFUSE_SEC = 4.2;
+const BOMB_DEFUSE_SEC = 4.8;
+const BOMB_DEFUSE_KIT_SEC = 2.4;
 const BOMB_FUSE_SEC = 35.0;
 const BOMB_DEFUSE_RADIUS = 2.6;
 const BOMB_LETHAL_RADIUS = 22.0;
@@ -109,6 +112,11 @@ const CS_LOSS_STEP = 500;
 const CS_PLANT_LOSS_BONUS = 800;
 const HE_PRICE = 300;
 const SMOKE_PRICE = 300;
+const FLASH_PRICE = 200;
+const KEVLAR_PRICE = 650;
+const KEVLAR_HELMET_PRICE = 1000;
+const HELMET_UPGRADE_PRICE = 350;
+const DEFUSE_KIT_PRICE = 400;
 const SMOKE_RADIUS = 4.8;
 const SMOKE_DURATION_SEC = 16.0;
 
@@ -120,11 +128,21 @@ interface BoughtSlotRecord {
   prevAmmo: number;
 }
 
+interface BoughtArmorRecord {
+  item: 'kevlar' | 'kevlar_helmet';
+  cost: number;
+  prevArmor: number;
+  prevHelmet: boolean;
+}
+
 interface BoughtThisRound {
   primary?: BoughtSlotRecord;
   secondary?: BoughtSlotRecord;
   he: number;
   smoke: number;
+  flash: number;
+  armor?: BoughtArmorRecord;
+  defuseKit?: { cost: number; prevHasKit: boolean };
 }
 
 interface ServerPlayer {
@@ -139,6 +157,10 @@ interface ServerPlayer {
   money: number;
   grenades: number;
   smokes: number;
+  flashes: number;
+  armor: number;
+  hasHelmet: boolean;
+  hasDefuseKit: boolean;
   boughtThisRound: BoughtThisRound;
   lastGrenadeAt: number;
   ammoByWeapon: Record<string, number>;
@@ -438,7 +460,11 @@ export class GameRoom {
       money: CS_START_MONEY,
       grenades: STARTING_GRENADES,
       smokes: STARTING_SMOKES,
-      boughtThisRound: { he: 0, smoke: 0 },
+      flashes: STARTING_FLASHES,
+      armor: 0,
+      hasHelmet: false,
+      hasDefuseKit: false,
+      boughtThisRound: { he: 0, smoke: 0, flash: 0 },
       lastGrenadeAt: 0,
       ammoByWeapon: this.createAmmoMap(loadout),
       reloadUntil: 0,
@@ -619,7 +645,11 @@ export class GameRoom {
       money: CS_START_MONEY,
       grenades: STARTING_GRENADES,
       smokes: STARTING_SMOKES,
-      boughtThisRound: { he: 0, smoke: 0 },
+      flashes: STARTING_FLASHES,
+      armor: 0,
+      hasHelmet: false,
+      hasDefuseKit: false,
+      boughtThisRound: { he: 0, smoke: 0, flash: 0 },
       lastGrenadeAt: 0,
       ammoByWeapon: this.createAmmoMap(loadout),
       reloadUntil: 0,
@@ -780,7 +810,29 @@ export class GameRoom {
     if (p.boughtThisRound.secondary) out.push(p.boughtThisRound.secondary.item);
     if (p.boughtThisRound.he > 0 && p.grenades > 0) out.push('he');
     if (p.boughtThisRound.smoke > 0 && p.smokes > 0) out.push('smoke');
+    if (p.boughtThisRound.flash > 0 && p.flashes > 0) out.push('flash');
+    if (p.boughtThisRound.armor) out.push(p.boughtThisRound.armor.item);
+    if (p.boughtThisRound.defuseKit && p.hasDefuseKit) out.push('defuse_kit');
     return out;
+  }
+
+  private emitLoadoutState(p: ServerPlayer, extra: Record<string, unknown> = {}): void {
+    this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
+      loadout: { ...p.loadout },
+      weaponId: p.weaponId,
+      ammo: p.ammoByWeapon[p.weaponId] ?? WEAPONS[p.weaponId].magSize,
+      hasPrimary: p.hasPrimary,
+      money: p.money,
+      grenades: p.grenades,
+      smokes: p.smokes,
+      flashes: p.flashes,
+      armor: p.armor,
+      hasHelmet: p.hasHelmet,
+      hasDefuseKit: p.hasDefuseKit,
+      refundable: this.getRefundableIds(p),
+      immediate: false,
+      ...extra,
+    });
   }
 
   handleBuyItem(playerId: string, itemId: string): boolean {
@@ -798,44 +850,48 @@ export class GameRoom {
       }
     }
 
-    if (itemId === 'he' || itemId === 'smoke') {
-      const cur = itemId === 'he' ? p.grenades : p.smokes;
-      const boughtCnt = itemId === 'he' ? p.boughtThisRound.he : p.boughtThisRound.smoke;
-      if (isEcon && boughtCnt > 0 && cur > 0) {
-        const refund = itemId === 'he' ? HE_PRICE : SMOKE_PRICE;
+    if (itemId === 'he' || itemId === 'smoke' || itemId === 'flash') {
+      const cur = itemId === 'he' ? p.grenades : itemId === 'smoke' ? p.smokes : p.flashes;
+      const boughtCnt =
+        itemId === 'he'
+          ? p.boughtThisRound.he
+          : itemId === 'smoke'
+          ? p.boughtThisRound.smoke
+          : p.boughtThisRound.flash;
+      const unitPrice = itemId === 'he' ? HE_PRICE : itemId === 'smoke' ? SMOKE_PRICE : FLASH_PRICE;
+      const maxCap = isEcon ? (itemId === 'flash' ? 2 : 1) : 2;
+      if (isEcon && boughtCnt > 0 && cur > 0 && (itemId !== 'flash' || cur >= maxCap)) {
         if (itemId === 'he') {
           p.grenades = Math.max(0, p.grenades - 1);
           p.boughtThisRound.he = Math.max(0, p.boughtThisRound.he - 1);
-        } else {
+        } else if (itemId === 'smoke') {
           p.smokes = Math.max(0, p.smokes - 1);
           p.boughtThisRound.smoke = Math.max(0, p.boughtThisRound.smoke - 1);
+        } else {
+          p.flashes = Math.max(0, p.flashes - 1);
+          p.boughtThisRound.flash = Math.max(0, p.boughtThisRound.flash - 1);
         }
-        p.money = Math.min(CS_MAX_MONEY, p.money + refund);
-        this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
-          loadout: { ...p.loadout },
-          weaponId: p.weaponId,
-          ammo: p.ammoByWeapon[p.weaponId] ?? WEAPONS[p.weaponId].magSize,
-          hasPrimary: p.hasPrimary,
-          money: p.money,
-          grenades: p.grenades,
-          smokes: p.smokes,
-          refundable: this.getRefundableIds(p),
-          refundedItem: itemId,
-          refundAmount: refund,
-          immediate: false,
-        });
+        p.money = Math.min(CS_MAX_MONEY, p.money + unitPrice);
+        this.emitLoadoutState(p, { refundedItem: itemId, refundAmount: unitPrice });
         return true;
       }
 
-      const maxCap = isEcon ? 1 : 2;
       if (cur >= maxCap) {
+        const gLabel = itemId === 'he' ? 'el bombası' : itemId === 'smoke' ? 'smoke' : 'flashbang';
         this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
-          reason: `Zaten maksimum ${itemId === 'he' ? 'el bombası' : 'smoke'} taşıyorsun!`,
+          reason: `Zaten maksimum ${gLabel} taşıyorsun!`,
         });
         return false;
       }
-      const cost = isEcon ? (itemId === 'he' ? HE_PRICE : SMOKE_PRICE) : 0;
+      const cost = isEcon ? unitPrice : 0;
       if (isEcon && p.money < cost) {
+        if (itemId === 'flash' && p.boughtThisRound.flash > 0 && cur > 0) {
+          p.flashes = Math.max(0, p.flashes - 1);
+          p.boughtThisRound.flash = Math.max(0, p.boughtThisRound.flash - 1);
+          p.money = Math.min(CS_MAX_MONEY, p.money + unitPrice);
+          this.emitLoadoutState(p, { refundedItem: 'flash', refundAmount: unitPrice });
+          return true;
+        }
         this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
           reason: `Yetersiz para! ($${cost} gerekli)`,
         });
@@ -844,28 +900,100 @@ export class GameRoom {
       if (isEcon) {
         p.money = Math.max(0, p.money - cost);
         if (itemId === 'he') p.boughtThisRound.he += 1;
-        else p.boughtThisRound.smoke += 1;
+        else if (itemId === 'smoke') p.boughtThisRound.smoke += 1;
+        else p.boughtThisRound.flash += 1;
       }
       if (itemId === 'he') p.grenades += 1;
-      else p.smokes += 1;
+      else if (itemId === 'smoke') p.smokes += 1;
+      else p.flashes += 1;
 
-      this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
-        loadout: { ...p.loadout },
-        weaponId: p.weaponId,
-        ammo: p.ammoByWeapon[p.weaponId] ?? WEAPONS[p.weaponId].magSize,
-        hasPrimary: p.hasPrimary,
-        money: p.money,
-        grenades: p.grenades,
-        smokes: p.smokes,
-        refundable: this.getRefundableIds(p),
-        boughtItem: itemId,
-        immediate: false,
-      });
+      this.emitLoadoutState(p, { boughtItem: itemId });
+      return true;
+    }
+
+    if (itemId === 'kevlar' || itemId === 'kevlar_helmet') {
+      if (isEcon && p.boughtThisRound.armor && p.boughtThisRound.armor.item === itemId) {
+        const refA = p.boughtThisRound.armor.cost;
+        p.money = Math.min(CS_MAX_MONEY, p.money + refA);
+        p.armor = p.boughtThisRound.armor.prevArmor;
+        p.hasHelmet = p.boughtThisRound.armor.prevHelmet;
+        delete p.boughtThisRound.armor;
+        this.emitLoadoutState(p, { refundedItem: itemId, refundAmount: refA });
+        return true;
+      }
+      const wantHelm = itemId === 'kevlar_helmet';
+      if ((!wantHelm && p.armor >= 100) || (wantHelm && p.armor >= 100 && p.hasHelmet)) {
+        this.sink.emitToPlayer(p.id, 'player:loadoutDenied', { reason: 'Zaten tam zırha sahipsin!' });
+        return false;
+      }
+      let prevCredit = 0;
+      let prevArmor = p.armor;
+      let prevHelmet = p.hasHelmet;
+      if (isEcon && p.boughtThisRound.armor) {
+        prevCredit = p.boughtThisRound.armor.cost;
+        prevArmor = p.boughtThisRound.armor.prevArmor;
+        prevHelmet = p.boughtThisRound.armor.prevHelmet;
+      }
+      let priceA = 0;
+      if (isEcon) {
+        priceA = wantHelm
+          ? prevArmor >= 100 && !prevHelmet
+            ? HELMET_UPGRADE_PRICE
+            : KEVLAR_HELMET_PRICE
+          : KEVLAR_PRICE;
+        if (p.money + prevCredit < priceA) {
+          this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
+            reason: `Yetersiz para! ($${priceA} gerekli)`,
+          });
+          return false;
+        }
+        p.money = Math.max(0, Math.min(CS_MAX_MONEY, p.money + prevCredit - priceA));
+        p.boughtThisRound.armor = { item: itemId, cost: priceA, prevArmor, prevHelmet };
+      }
+      p.armor = 100;
+      p.hasHelmet = wantHelm || prevHelmet;
+      this.emitLoadoutState(p, { boughtItem: itemId });
+      return true;
+    }
+
+    if (itemId === 'defuse_kit') {
+      if (p.team !== 'omega') {
+        this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
+          reason: 'İmha Kiti sadece CT (OMEGA) takımı içindir!',
+        });
+        return false;
+      }
+      if (isEcon && p.boughtThisRound.defuseKit && p.hasDefuseKit) {
+        const refD = p.boughtThisRound.defuseKit.cost;
+        p.money = Math.min(CS_MAX_MONEY, p.money + refD);
+        p.hasDefuseKit = p.boughtThisRound.defuseKit.prevHasKit;
+        delete p.boughtThisRound.defuseKit;
+        this.emitLoadoutState(p, { refundedItem: 'defuse_kit', refundAmount: refD });
+        return true;
+      }
+      if (p.hasDefuseKit) {
+        this.sink.emitToPlayer(p.id, 'player:loadoutDenied', { reason: 'Zaten İmha Kitin var!' });
+        return false;
+      }
+      const costD = isEcon ? DEFUSE_KIT_PRICE : 0;
+      if (isEcon && p.money < costD) {
+        this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
+          reason: `Yetersiz para! ($${costD} gerekli)`,
+        });
+        return false;
+      }
+      if (isEcon) {
+        p.money = Math.max(0, p.money - costD);
+        p.boughtThisRound.defuseKit = { cost: costD, prevHasKit: false };
+      }
+      p.hasDefuseKit = true;
+      this.emitLoadoutState(p, { boughtItem: 'defuse_kit' });
       return true;
     }
 
     if (!isValidWeaponId(itemId)) return false;
     const def = WEAPONS[itemId];
+    if (def.slot === 'melee') return false;
     if (isEcon && def.team !== 'both' && def.team !== p.team) {
       this.sink.emitToPlayer(p.id, 'player:loadoutDenied', {
         reason: `Bu silah sadece ${def.team === 'alpha' ? 'TERÖRİST (ALPHA)' : 'CT (OMEGA)'} takımı içindir!`,
@@ -900,19 +1028,7 @@ export class GameRoom {
         delete p.boughtThisRound.secondary;
       }
       p.reloadUntil = 0;
-      this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
-        loadout: { ...p.loadout },
-        weaponId: p.weaponId,
-        ammo: p.ammoByWeapon[p.weaponId] ?? WEAPONS[p.weaponId].magSize,
-        hasPrimary: p.hasPrimary,
-        money: p.money,
-        grenades: p.grenades,
-        smokes: p.smokes,
-        refundable: this.getRefundableIds(p),
-        refundedItem: refundedWid,
-        refundAmount: refund,
-        immediate: true,
-      });
+      this.emitLoadoutState(p, { refundedItem: refundedWid, refundAmount: refund, immediate: true });
       this.broadcastRoomState();
       return true;
     }
@@ -952,18 +1068,7 @@ export class GameRoom {
     p.ammoByWeapon[itemId] = def.magSize;
     p.reloadUntil = 0;
 
-    this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
-      loadout: { ...p.loadout },
-      weaponId: itemId,
-      ammo: def.magSize,
-      hasPrimary: p.hasPrimary,
-      money: p.money,
-      grenades: p.grenades,
-      smokes: p.smokes,
-      refundable: this.getRefundableIds(p),
-      boughtItem: itemId,
-      immediate: true,
-    });
+    this.emitLoadoutState(p, { boughtItem: itemId, immediate: true });
     this.broadcastRoomState();
     return true;
   }
@@ -996,6 +1101,10 @@ export class GameRoom {
       p.money = CS_START_MONEY;
       p.grenades = STARTING_GRENADES;
       p.smokes = STARTING_SMOKES;
+      p.flashes = STARTING_FLASHES;
+      p.armor = 0;
+      p.hasHelmet = false;
+      p.hasDefuseKit = false;
       if (this.isRoundMode()) {
         p.hasPrimary = false;
         p.loadout.secondary = 'gun_a';
@@ -1058,6 +1167,18 @@ export class GameRoom {
       money -= 650;
       p.loadout.secondary = 'gun_b';
     }
+    if (p.armor < 60 && money >= KEVLAR_HELMET_PRICE && Math.random() < 0.72) {
+      money -= KEVLAR_HELMET_PRICE;
+      p.armor = 100;
+      p.hasHelmet = true;
+    } else if (p.armor < 60 && money >= KEVLAR_PRICE && Math.random() < 0.55) {
+      money -= KEVLAR_PRICE;
+      p.armor = 100;
+    }
+    if (p.team === 'omega' && this.settings.mode === 'bomb' && !p.hasDefuseKit && money >= DEFUSE_KIT_PRICE && Math.random() < 0.55) {
+      money -= DEFUSE_KIT_PRICE;
+      p.hasDefuseKit = true;
+    }
     p.money = money;
   }
 
@@ -1079,13 +1200,17 @@ export class GameRoom {
       p.crouching = false;
       p.respawnAt = 0;
       p.spawnedAt = Date.now();
-      p.boughtThisRound = { he: 0, smoke: 0 };
+      p.boughtThisRound = { he: 0, smoke: 0, flash: 0 };
       if (isEcon) {
         if (!survived) {
           p.hasPrimary = false;
           p.loadout.secondary = 'gun_a';
           p.grenades = STARTING_GRENADES;
           p.smokes = STARTING_SMOKES;
+          p.flashes = STARTING_FLASHES;
+          p.armor = 0;
+          p.hasHelmet = false;
+          p.hasDefuseKit = false;
         }
         if (p.isBot) this.botAutoBuyCS(p);
         p.weaponId = p.hasPrimary ? p.loadout.primary : p.loadout.secondary;
@@ -1094,6 +1219,10 @@ export class GameRoom {
         p.weaponId = p.loadout.primary;
         p.grenades = STARTING_GRENADES;
         p.smokes = STARTING_SMOKES;
+        p.flashes = STARTING_FLASHES;
+        p.armor = 0;
+        p.hasHelmet = false;
+        p.hasDefuseKit = false;
       }
       p.ammoByWeapon = this.createAmmoMap(p.loadout);
       p.reloadUntil = 0;
@@ -1101,6 +1230,7 @@ export class GameRoom {
       p.history = [];
       if (p.botAI) {
         p.botAI.alive = true;
+        p.botAI.blindUntil = 0;
         p.botAI.weaponId = p.weaponId;
         p.botAI.ammo = WEAPONS[p.weaponId].magSize;
         p.botAI.reloadUntil = 0;
@@ -1120,6 +1250,10 @@ export class GameRoom {
           money: p.money,
           grenades: p.grenades,
           smokes: p.smokes,
+          flashes: p.flashes,
+          armor: p.armor,
+          hasHelmet: p.hasHelmet,
+          hasDefuseKit: p.hasDefuseKit,
         });
       }
     }
@@ -1270,7 +1404,12 @@ export class GameRoom {
     if (!act) return;
     act.crouching = true;
     act.animState = b.actionType || 'plant';
-    const dur = b.actionType === 'plant' ? BOMB_PLANT_SEC : BOMB_DEFUSE_SEC;
+    const dur =
+      b.actionType === 'plant'
+        ? BOMB_PLANT_SEC
+        : act.hasDefuseKit
+        ? BOMB_DEFUSE_KIT_SEC
+        : BOMB_DEFUSE_SEC;
     b.actionProgress = Math.min(1, b.actionProgress + dt / dur);
     if (b.actionProgress >= 1) {
       act.bombAction = false;
@@ -1343,7 +1482,9 @@ export class GameRoom {
 
     if (
       isValidWeaponId(input.weaponId) &&
-      (input.weaponId === p.loadout.primary || input.weaponId === p.loadout.secondary)
+      (input.weaponId === 'knife' ||
+        input.weaponId === p.loadout.primary ||
+        input.weaponId === p.loadout.secondary)
     ) {
       if (p.weaponId !== input.weaponId) {
         p.weaponId = input.weaponId;
@@ -1402,9 +1543,15 @@ export class GameRoom {
     if (this.settings.mode === 'bomb' && this.bombState.actorId === playerId) return false;
 
     const p = this.players.get(playerId);
-    const gtype: GrenadeType = input?.grenadeType === 'smoke' ? 'smoke' : 'he';
+    const gtype: GrenadeType =
+      input?.grenadeType === 'smoke'
+        ? 'smoke'
+        : input?.grenadeType === 'flash'
+        ? 'flash'
+        : 'he';
     if (!p || !p.alive || p.isBot) return false;
-    if (gtype === 'smoke' ? p.smokes <= 0 : p.grenades <= 0) return false;
+    const gCount = gtype === 'smoke' ? p.smokes : gtype === 'flash' ? p.flashes : p.grenades;
+    if (gCount <= 0) return false;
 
     const now = Date.now();
     if (now - p.lastGrenadeAt < 550) return false;
@@ -1421,6 +1568,9 @@ export class GameRoom {
     if (gtype === 'smoke') {
       p.smokes -= 1;
       if (p.boughtThisRound.smoke > 0) p.boughtThisRound.smoke -= 1;
+    } else if (gtype === 'flash') {
+      p.flashes -= 1;
+      if (p.boughtThisRound.flash > 0) p.boughtThisRound.flash -= 1;
     } else {
       p.grenades -= 1;
       if (p.boughtThisRound.he > 0) p.boughtThisRound.he -= 1;
@@ -1428,7 +1578,8 @@ export class GameRoom {
     p.lastGrenadeAt = now;
 
     const eyeH = p.crouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
-    const speed = gtype === 'smoke' ? 21.5 : 22.5;
+    const speed = gtype === 'smoke' ? 21.5 : gtype === 'flash' ? 23.5 : 22.5;
+    const fuseSec = gtype === 'flash' ? 1.45 : GRENADE_FUSE_SEC;
     const g: ServerGrenade = {
       id: `g_${++this.grenadeCounter}`,
       ownerId: p.id,
@@ -1445,8 +1596,8 @@ export class GameRoom {
         z: nz * speed,
       },
       createdAt: now,
-      explodeAt: now + GRENADE_FUSE_SEC * 1000,
-      fuseSec: GRENADE_FUSE_SEC,
+      explodeAt: now + fuseSec * 1000,
+      fuseSec,
     };
     this.grenades.push(g);
     this.sink.emitToRoom(this.roomId, 'combat:grenadeThrown', {
@@ -1493,6 +1644,7 @@ export class GameRoom {
 
     const picked = this.droppedWeapons.splice(bestIdx, 1)[0];
     const slot = WEAPONS[picked.weaponId].slot;
+    if (slot === 'melee') return false;
     if (slot === 'primary') {
       if (p.hasPrimary) {
         const oldWeaponId = p.loadout.primary;
@@ -1640,7 +1792,46 @@ export class GameRoom {
     }
   }
 
+  private applyArmorDamage(victim: ServerPlayer, rawDmg: number, headshot: boolean, weaponId: string): number {
+    if (victim.armor <= 0) return rawDmg;
+    if (headshot && !victim.hasHelmet) return rawDmg;
+    const mult = weaponId === 'knife' ? 0.85 : headshot ? 0.65 : 0.68;
+    const hpDmg = Math.max(1, Math.round(rawDmg * mult));
+    const armLoss = Math.max(1, Math.round(rawDmg * 0.35));
+    victim.armor = Math.max(0, victim.armor - armLoss);
+    if (victim.armor <= 0) victim.hasHelmet = false;
+    return hpDmg;
+  }
+
   private detonateGrenade(g: ServerGrenade): void {
+    if (g.grenadeType === 'flash') {
+      const flashOrigin: Vec3 = { x: g.pos.x, y: g.pos.y + 0.35, z: g.pos.z };
+      const flashPayload: GrenadeExplodeBroadcast = {
+        id: g.id,
+        team: g.team,
+        grenadeType: 'flash',
+        pos: flashOrigin,
+        radius: FLASH_RADIUS,
+      };
+      this.sink.emitToRoom(this.roomId, 'combat:grenadeExplode', flashPayload);
+      const now = Date.now();
+      for (const v of this.players.values()) {
+        if (!v.alive || !v.isBot || !v.botAI) continue;
+        const bEye: Vec3 = { x: v.pos.x, y: v.pos.y + PLAYER_EYE_HEIGHT, z: v.pos.z };
+        const dx = flashOrigin.x - bEye.x;
+        const dy = flashOrigin.y - bEye.y;
+        const dz = flashOrigin.z - bEye.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (dist > FLASH_RADIUS) continue;
+        if (!hasLineOfSight(flashOrigin, bEye, this.settings.mapId)) continue;
+        const fx = -Math.sin(v.yaw);
+        const fz = -Math.cos(v.yaw);
+        const dot = (fx * dx + fz * dz) / Math.max(0.01, dist);
+        const durMs = (dot > -0.15 ? 3200 : 1400) * Math.max(0.35, Math.min(1, 1 - dist / (FLASH_RADIUS * 1.25)));
+        v.botAI.blindUntil = Math.max(v.botAI.blindUntil ?? 0, now + durMs);
+      }
+      return;
+    }
     if (g.grenadeType === 'smoke') {
       this.smokeClouds.push({
         id: `sm_${++this.smokeCounter}`,
@@ -1698,9 +1889,10 @@ export class GameRoom {
         dist <= 2.2
           ? 1.0
           : Math.max(0.18, 1 - (dist - 2.2) / (GRENADE_RADIUS - 2.2));
-      let dmg = Math.round(GRENADE_MAX_DAMAGE * falloff);
-      if (isSelf) dmg = Math.round(dmg * 0.45);
-      if (dmg <= 0) continue;
+      let rawDmg = Math.round(GRENADE_MAX_DAMAGE * falloff);
+      if (isSelf) rawDmg = Math.round(rawDmg * 0.45);
+      if (rawDmg <= 0) continue;
+      const dmg = this.applyArmorDamage(victim, rawDmg, false, 'grenade');
 
       victim.hp = Math.max(0, victim.hp - dmg);
       const killed = victim.hp <= 0;
@@ -1796,7 +1988,9 @@ export class GameRoom {
 
     const weaponId =
       isValidWeaponId(input.weaponId) &&
-      (input.weaponId === shooter.loadout.primary || input.weaponId === shooter.loadout.secondary)
+      (input.weaponId === 'knife' ||
+        input.weaponId === shooter.loadout.primary ||
+        input.weaponId === shooter.loadout.secondary)
         ? input.weaponId
         : shooter.weaponId;
     shooter.weaponId = weaponId;
@@ -1811,10 +2005,11 @@ export class GameRoom {
     const minIntervalMs = (60_000 / weapon.fireRateRpm) * 0.85;
     if (now - shooter.lastShotAt < minIntervalMs) return;
 
-    const ammo = shooter.ammoByWeapon[weaponId] ?? weapon.magSize;
-    if (ammo <= 0) return;
-
-    shooter.ammoByWeapon[weaponId] = ammo - 1;
+    if (weaponId !== 'knife') {
+      const ammo = shooter.ammoByWeapon[weaponId] ?? weapon.magSize;
+      if (ammo <= 0) return;
+      shooter.ammoByWeapon[weaponId] = ammo - 1;
+    }
     shooter.lastShotAt = now;
 
     // Server-anchored eye origin with safe corner-peek reconciliation (prevents wall-clipping stale shots!)
@@ -1907,13 +2102,14 @@ export class GameRoom {
       const victim = this.players.get(victimId);
       if (!victim || !victim.alive) continue;
 
-      victim.hp = Math.max(0, victim.hp - dmgInfo.damage);
+      const dmg = this.applyArmorDamage(victim, dmgInfo.damage, dmgInfo.headshot, weaponId);
+      victim.hp = Math.max(0, victim.hp - dmg);
       const killed = victim.hp <= 0;
 
       if (!shooter.isBot) {
         const confirm: HitConfirmPayload = {
           targetId: victim.id,
-          damage: dmgInfo.damage,
+          damage: dmg,
           headshot: dmgInfo.headshot,
           killed,
           remainingHp: victim.hp,
@@ -1925,7 +2121,7 @@ export class GameRoom {
         const dmgPayload: DamageTakenPayload = {
           attackerId: shooter.id,
           attackerPos: { ...shooter.pos },
-          damage: dmgInfo.damage,
+          damage: dmg,
           headshot: dmgInfo.headshot,
           hp: victim.hp,
         };
@@ -1946,17 +2142,26 @@ export class GameRoom {
   ): void {
     victim.alive = false;
     victim.hp = 0;
+    victim.armor = 0;
+    victim.hasHelmet = false;
+    victim.hasDefuseKit = false;
     victim.deaths += 1;
     victim.animState = 'death';
     if (victim.botAI) {
       victim.botAI.alive = false;
     }
 
-    // Drop victim's active weapon with its exact remaining ammo for 15 seconds
+    // Drop victim's active weapon (never drop knife!) with its exact remaining ammo for 15 seconds
+    const dropWid: WeaponId =
+      victim.weaponId === 'knife'
+        ? victim.hasPrimary
+          ? victim.loadout.primary
+          : victim.loadout.secondary
+        : victim.weaponId;
     const droppedAmmo = victim.botAI
       ? victim.botAI.ammo
-      : victim.ammoByWeapon[victim.weaponId] ?? WEAPONS[victim.weaponId].magSize;
-    this.spawnDroppedWeapon(victim.weaponId, droppedAmmo, victim.pos, victim.yaw);
+      : victim.ammoByWeapon[dropWid] ?? WEAPONS[dropWid].magSize;
+    this.spawnDroppedWeapon(dropWid, droppedAmmo, victim.pos, victim.yaw);
 
     killer.kills += 1;
     killer.score += headshot ? 125 : 100;
@@ -2124,6 +2329,10 @@ export class GameRoom {
         p.weaponId = p.loadout.primary;
         p.grenades = STARTING_GRENADES;
         p.smokes = STARTING_SMOKES;
+        p.flashes = STARTING_FLASHES;
+        p.armor = 0;
+        p.hasHelmet = false;
+        p.hasDefuseKit = false;
         p.ammoByWeapon = this.createAmmoMap(p.loadout);
         p.reloadUntil = 0;
         p.animState = 'idle';
@@ -2373,6 +2582,10 @@ export class GameRoom {
         money: p.money,
         grenades: p.grenades,
         smokes: p.smokes,
+        flashes: p.flashes,
+        armor: p.armor,
+        hasHelmet: p.hasHelmet,
+        hasDefuseKit: p.hasDefuseKit,
         refundable: buyInfo.canBuy ? this.getRefundableIds(p) : [],
         canBuyWeapon: buyInfo.canBuy,
         buyTimeLeftSec: buyInfo.timeLeftSec,

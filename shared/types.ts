@@ -16,10 +16,11 @@ export type WeaponId =
   | 'rifle_a'
   | 'heavy_f'
   | 'gun_a'
-  | 'gun_b';
+  | 'gun_b'
+  | 'knife';
 
 export type KillWeaponId = WeaponId | 'grenade' | 'c4';
-export type GrenadeType = 'he' | 'smoke';
+export type GrenadeType = 'he' | 'smoke' | 'flash';
 
 export type AnimState =
   | 'idle'
@@ -236,6 +237,10 @@ export interface PlayerNetState {
   money?: number;
   grenades: number;
   smokes?: number;
+  flashes?: number;
+  armor?: number;
+  hasHelmet?: boolean;
+  hasDefuseKit?: boolean;
   refundable?: string[];
   canBuyWeapon: boolean;
   buyTimeLeftSec: number;

@@ -35,6 +35,7 @@ export interface BotEntity {
   strafeDir: number;
   strafeSwitchAt: number;
   nextDecisionAt: number;
+  blindUntil?: number;
 }
 
 export interface EnemyPerception {
@@ -193,21 +194,24 @@ export function stepBotAI(
 
   let visibleEnemy: EnemyPerception | null = null;
   let visibleDist = 58;
+  const isBlinded = (bot.blindUntil ?? 0) > now;
 
-  for (const p of allPlayers) {
-    if (!p.alive || p.team === bot.team || p.id === bot.id) continue;
-    const dx = p.pos.x - bot.pos.x;
-    const dz = p.pos.z - bot.pos.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist < visibleDist) {
-      const targetEye: Vec3 = {
-        x: p.pos.x,
-        y: p.pos.y + (p.crouching ? 0.9 : 1.35),
-        z: p.pos.z,
-      };
-      if (hasLineOfSight(eyePos, targetEye, mapId) && !isSmokeBlockingRay(eyePos, targetEye, smokeClouds)) {
-        visibleDist = dist;
-        visibleEnemy = p;
+  if (!isBlinded) {
+    for (const p of allPlayers) {
+      if (!p.alive || p.team === bot.team || p.id === bot.id) continue;
+      const dx = p.pos.x - bot.pos.x;
+      const dz = p.pos.z - bot.pos.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      if (dist < visibleDist) {
+        const targetEye: Vec3 = {
+          x: p.pos.x,
+          y: p.pos.y + (p.crouching ? 0.9 : 1.35),
+          z: p.pos.z,
+        };
+        if (hasLineOfSight(eyePos, targetEye, mapId) && !isSmokeBlockingRay(eyePos, targetEye, smokeClouds)) {
+          visibleDist = dist;
+          visibleEnemy = p;
+        }
       }
     }
   }
