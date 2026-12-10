@@ -263,25 +263,18 @@ export function raycastWorld(
   let closest = maxDist;
 
   if (mapId === 'de_dust2') {
-    const step = 0.75;
-    for (let d = step; d < closest; d += step) {
+    const step = 0.5;
+    // Strict wall & door blocking so bots can never see or shoot through Dust 2 walls/doors
+    for (let d = 0.75; d < closest - 0.45; d += step) {
       const px = origin.x + dir.x * d;
       const py = origin.y + dir.y * d;
       const pz = origin.z + dir.z * d;
-      // Only block on thick solid walls (so narrow doorways and low ledges never eat bullets!)
       if (isDust2Blocked(px, pz)) {
-        let wallNeighbors = 0;
-        if (isDust2Blocked(px + 1, pz)) wallNeighbors++;
-        if (isDust2Blocked(px - 1, pz)) wallNeighbors++;
-        if (isDust2Blocked(px, pz + 1)) wallNeighbors++;
-        if (isDust2Blocked(px, pz - 1)) wallNeighbors++;
-        if (wallNeighbors >= 3) {
-          closest = d;
-          break;
-        }
+        closest = d;
+        break;
       }
       const fy = sampleDust2FloorY(px, pz);
-      if (fy !== null && py < fy - 0.15) {
+      if (fy !== null && py < fy - 0.12) {
         closest = d;
         break;
       }

@@ -116,8 +116,11 @@ function pickGoalWaypoint(
   return tacticalIds[Math.floor(Math.random() * tacticalIds.length)];
 }
 
-function canBotStepTo(x: number, z: number, curY: number): number | null {
-  if (isDust2Blocked(x, z)) return null;
+function canBotStepTo(fromX: number, fromZ: number, x: number, z: number, curY: number): number | null {
+  // Check midpoint and endpoint so bots can never step across a thin wall
+  const midX = (fromX + x) * 0.5;
+  const midZ = (fromZ + z) * 0.5;
+  if (isDust2Blocked(midX, midZ) || isDust2Blocked(x, z)) return null;
   const fy = sampleDust2FloorY(x, z);
   if (fy === null) return null;
   // Never teleport upward onto rooftops or high ledges (>1.1m step-up)
@@ -226,7 +229,7 @@ export function stepBotAI(
     if (mLen > 0.01) {
       const snx = bot.pos.x + (mx / mLen) * moveSpeed * 0.75 * dt;
       const snz = bot.pos.z + (mz / mLen) * moveSpeed * 0.75 * dt;
-      const sfy = canBotStepTo(snx, snz, bot.pos.y);
+      const sfy = canBotStepTo(bot.pos.x, bot.pos.z, snx, snz, bot.pos.y);
       if (sfy !== null) {
         bot.pos.x = snx;
         bot.pos.z = snz;
@@ -314,7 +317,7 @@ export function stepBotAI(
 
         const nx = bot.pos.x + (dx / dist) * moveSpeed * dt;
         const nz = bot.pos.z + (dz / dist) * moveSpeed * dt;
-        const directY = canBotStepTo(nx, nz, bot.pos.y);
+        const directY = canBotStepTo(bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
         if (directY !== null) {
           bot.pos.x = nx;
           bot.pos.z = nz;
@@ -325,8 +328,8 @@ export function stepBotAI(
           const pz1 = bot.pos.z + (dx / dist) * moveSpeed * dt;
           const px2 = bot.pos.x + (dz / dist) * moveSpeed * dt;
           const pz2 = bot.pos.z + (-dx / dist) * moveSpeed * dt;
-          const y1 = canBotStepTo(px1, pz1, bot.pos.y);
-          const y2 = canBotStepTo(px2, pz2, bot.pos.y);
+          const y1 = canBotStepTo(bot.pos.x, bot.pos.z, px1, pz1, bot.pos.y);
+          const y2 = canBotStepTo(bot.pos.x, bot.pos.z, px2, pz2, bot.pos.y);
           if (y1 !== null) {
             bot.pos.x = px1;
             bot.pos.z = pz1;
