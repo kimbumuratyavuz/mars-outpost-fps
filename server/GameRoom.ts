@@ -6,6 +6,7 @@ import {
   isValidMapId,
   resolvePlayerCollision,
 } from '../shared/mapData.js';
+import { isDust2Blocked, sampleDust2FloorY } from '../shared/dust2Grid.js';
 import {
   MAX_PLAYERS_PER_TEAM,
   PLAYER_CROUCH_EYE_HEIGHT,
@@ -1149,9 +1150,13 @@ export class GameRoom {
       g.pos.y += g.vel.y * dt;
       g.pos.z += g.vel.z * dt;
 
-      // Floor bounce
-      if (g.pos.y < r) {
-        g.pos.y = r;
+      // Floor bounce (use Dust 2 real floor elevation so grenades never fall under the map!)
+      const floorY =
+        this.settings.mapId === 'de_dust2'
+          ? (sampleDust2FloorY(g.pos.x, g.pos.z) ?? sampleDust2FloorY(prevX, prevZ) ?? 0)
+          : 0;
+      if (g.pos.y < floorY + r) {
+        g.pos.y = floorY + r;
         if (Math.abs(g.vel.y) > 1.2) {
           g.vel.y = -g.vel.y * 0.45;
         } else {
@@ -1159,6 +1164,26 @@ export class GameRoom {
         }
         g.vel.x *= 0.72;
         g.vel.z *= 0.72;
+      }
+
+      // Dust 2 wall bounce
+      if (this.settings.mapId === 'de_dust2' && isDust2Blocked(g.pos.x, g.pos.z)) {
+        const hitX = isDust2Blocked(g.pos.x, prevZ);
+        const hitZ = isDust2Blocked(prevX, g.pos.z);
+        if (hitX) {
+          g.pos.x = prevX;
+          g.vel.x = -g.vel.x * 0.52;
+        }
+        if (hitZ) {
+          g.pos.z = prevZ;
+          g.vel.z = -g.vel.z * 0.52;
+        }
+        if (!hitX && !hitZ) {
+          g.pos.x = prevX;
+          g.pos.z = prevZ;
+          g.vel.x = -g.vel.x * 0.52;
+          g.vel.z = -g.vel.z * 0.52;
+        }
       }
 
       // Arena perimeter bounce
