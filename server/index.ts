@@ -27,6 +27,8 @@ const io = new Server(server, {
     methods: ['GET', 'POST'],
   },
   transports: ['websocket', 'polling'],
+  pingInterval: 10000,
+  pingTimeout: 8000,
 });
 
 const roomManager = new RoomManager({
