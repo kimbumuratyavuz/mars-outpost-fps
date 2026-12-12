@@ -33,7 +33,6 @@ function normalize(v: Vec3): Vec3 {
 
 function applySpread(dir: Vec3, spreadRad: number): Vec3 {
   if (spreadRad <= 0) return dir;
-  // Build orthonormal basis around dir
   const up: Vec3 = Math.abs(dir.y) > 0.98 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
   const right = normalize({
     x: up.y * dir.z - up.z * dir.y,
@@ -58,9 +57,53 @@ function applySpread(dir: Vec3, spreadRad: number): Vec3 {
   });
 }
 
-/**
- * Authoritative hitscan resolution with wall occlusion and head/body hitboxes.
- */
+function computeZoneAndRangeDamage(
+  weapon: WeaponDef,
+  hitY: number,
+  targetBaseY: number,
+  crouching: boolean,
+  headshot: boolean,
+  distance: number
+): number {
+  if (weapon.id === 'knife') {
+    return headshot ? 85 : 42;
+  }
+
+  const balancedBase = weapon.damage * 0.68;
+  const totalH = crouching ? 1.62 : 2.34;
+  const legTopY = targetBaseY + (crouching ? 0.52 : 0.86);
+
+  // En yüksek kafa, orta gövde, en düşük bacak
+  let zoneMult = 1.0;
+  if (headshot) {
+    zoneMult = Math.min(3.4, Math.max(2.0, weapon.headshotMultiplier));
+  } else if (hitY <= legTopY && hitY >= targetBaseY - 0.1 && totalH > 0) {
+    zoneMult = 0.58;
+  }
+
+  // Yakın mesafede daha etkili, uzakta silah sınıfına göre düşen hasar
+  let optimalRange = 14.0;
+  let minFalloff = 0.52;
+  if (weapon.id === 'rifle_a') {
+    optimalRange = 45.0;
+    minFalloff = 0.85;
+  } else if (weapon.id.startsWith('shotgun')) {
+    optimalRange = 6.5;
+    minFalloff = 0.22;
+  } else if (weapon.id.startsWith('uzi') || weapon.id.startsWith('smg') || weapon.id.startsWith('gun')) {
+    optimalRange = 10.0;
+    minFalloff = 0.42;
+  }
+
+  let rangeMult = 1.15;
+  if (distance > optimalRange) {
+    const t = Math.min(1, Math.max(0, (distance - optimalRange) / 36.0));
+    rangeMult = 1.0 + (minFalloff - 1.0) * t;
+  }
+
+  return Math.max(4, Math.round(balancedBase * zoneMult * rangeMult));
+}
+
 export function resolveAuthoritativeShot(
   shooterId: string,
   shooterTeam: TeamId,
@@ -111,16 +154,13 @@ export function resolveAuthoritativeShot(
     };
 
     if (hitTarget) {
-      // Gentle distance falloff for shotguns & SMGs
-      let falloff = 1.0;
-      if (weapon.id === 'shotgun_i' && closestDist > 12) {
-        falloff = Math.max(0.35, 1 - (closestDist - 12) / 30);
-      } else if (weapon.id === 'uzi_c' && closestDist > 30) {
-        falloff = Math.max(0.65, 1 - (closestDist - 30) / 60);
-      }
-
-      const dmg = Math.round(
-        weapon.damage * (isHeadshot ? weapon.headshotMultiplier : 1) * falloff
+      const dmg = computeZoneAndRangeDamage(
+        weapon,
+        hitPoint.y,
+        hitTarget.pos.y,
+        hitTarget.crouching,
+        isHeadshot,
+        closestDist
       );
 
       pellets.push({
