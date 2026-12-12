@@ -89,11 +89,11 @@ const STARTING_SMOKES = 0;
 const STARTING_FLASHES = 0;
 const GRENADE_FUSE_SEC = 1.8;
 const GRENADE_RADIUS = 8.5;
-const GRENADE_MAX_DAMAGE = 115;
+const GRENADE_MAX_DAMAGE = 68;
 const FLASH_RADIUS = 18.0;
 const BUY_WINDOW_MS = 18_000;
 const BUY_ZONE_RADIUS = 18;
-const DROPPED_WEAPON_TTL_SEC = 15;
+const DROPPED_WEAPON_TTL_SEC = 22;
 const PICKUP_RADIUS = 2.6;
 const BOMB_PLANT_SEC = 3.0;
 const BOMB_DEFUSE_SEC = 4.8;
@@ -101,7 +101,7 @@ const BOMB_DEFUSE_KIT_SEC = 2.4;
 const BOMB_FUSE_SEC = 35.0;
 const BOMB_DEFUSE_RADIUS = 2.6;
 const BOMB_LETHAL_RADIUS = 22.0;
-const BOMB_EXPLODE_RADIUS = 32.0;
+const BOMB_EXPLODE_RADIUS = 32.0
 const CS_START_MONEY = 800;
 const CS_MAX_MONEY = 16000;
 const CS_KILL_REWARD = 300;
@@ -230,7 +230,7 @@ export class GameRoom {
   zones: CaptureZoneState[] = [];
 
   private sink: RoomEventSink;
-  private kickedSessions = new Map<string, number>(); // sessionId -> expiry timestamp
+  private kickedSessions = new Map<string, number>();
   private tickHandle: ReturnType<typeof setInterval> | null = null;
   private lastTickAt = Date.now();
   private domScoreAccum = 0;
@@ -251,6 +251,7 @@ export class GameRoom {
     actorId: '',
     actionType: '' as '' | 'plant' | 'defuse',
     actionProgress: 0,
+    targetSite: Math.random() < 0.5 ? 'A' : 'B',
   };
 
   private resetBombState(): void {
@@ -263,6 +264,7 @@ export class GameRoom {
       actorId: '',
       actionType: '',
       actionProgress: 0,
+      targetSite: Math.random() < 0.5 ? 'A' : 'B',
     };
     for (const p of this.players.values()) p.bombAction = false;
   }
@@ -350,7 +352,6 @@ export class GameRoom {
       const s = spawns[indexHint % spawns.length];
       return { pos: { ...s.pos }, yaw: s.yaw };
     }
-    // Choose spawn farthest from alive enemies
     let best = spawns[0];
     let bestScore = -1;
     for (const sp of spawns) {
@@ -413,7 +414,6 @@ export class GameRoom {
     preferredTeam?: TeamId,
     strictTeam = false
   ): { ok: true; player: ServerPlayer } | { ok: false; error: string } {
-    // Check kick cooldown
     const left = this.getKickCooldownSec(sessionId);
     if (left > 0) {
       return {
@@ -444,7 +444,6 @@ export class GameRoom {
     const loadout: Loadout = { ...DEFAULT_LOADOUT };
     const spawn = this.pickSpawn(team);
 
-    // If match already started in round-based mode (bomb / rounds), wait until next round & spectate teammates!
     const waitingNextRound = this.status === 'playing' && this.isRoundMode();
     const isAlive = !waitingNextRound;
 
@@ -500,13 +499,11 @@ export class GameRoom {
     const existed = this.players.delete(playerId);
     if (!existed) return;
 
-    // Migrate host if the host left
     if (this.hostId === playerId) {
       const nextHuman = Array.from(this.players.values()).find((p) => !p.isBot);
       this.hostId = nextHuman ? nextHuman.id : '';
     }
 
-    // If no humans remain, stop simulation loop
     if (this.getHumanCount() === 0) {
       this.stopLoop();
       return;
@@ -781,6 +778,7 @@ export class GameRoom {
     let changedSlot: 'primary' | 'secondary' | null = null;
     if (loadout.primary && isValidWeaponId(loadout.primary) && WEAPONS[loadout.primary].slot === 'primary') {
       p.loadout.primary = loadout.primary;
+      p.hasPrimary = true;
       changedSlot = 'primary';
     }
     if (loadout.secondary && isValidWeaponId(loadout.secondary) && WEAPONS[loadout.secondary].slot === 'secondary') {
@@ -797,6 +795,7 @@ export class GameRoom {
         loadout: { ...p.loadout },
         weaponId: p.weaponId,
         ammo: p.ammoByWeapon[p.weaponId],
+        hasPrimary: p.hasPrimary,
         immediate: true,
       });
     }
@@ -1001,7 +1000,6 @@ export class GameRoom {
       return false;
     }
 
-    // Refund if clicking again on a weapon bought this round (or clicking preserved pre-round weapon)!
     const existingRec = def.slot === 'primary' ? p.boughtThisRound.primary : p.boughtThisRound.secondary;
     const clickingPrev =
       !!existingRec &&
@@ -1069,6 +1067,34 @@ export class GameRoom {
     p.reloadUntil = 0;
 
     this.emitLoadoutState(p, { boughtItem: itemId, immediate: true });
+    this.broadcastRoomState();
+    return true;
+  }
+
+  handlePlayerDropWeapon(playerId: string): boolean {
+    if (this.status !== 'playing') return false;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive || p.isBot) return false;
+    const wid = p.weaponId;
+    if (!wid || wid === 'knife' || !isValidWeaponId(wid)) return false;
+
+    const def = WEAPONS[wid];
+    const dropAmmo = p.ammoByWeapon[wid] ?? def.magSize;
+    const fwdX = -Math.sin(p.yaw);
+    const fwdZ = -Math.cos(p.yaw);
+    this.spawnDroppedWeapon(wid, dropAmmo, { x: p.pos.x + fwdX * 0.95, y: p.pos.y, z: p.pos.z + fwdZ * 0.95 }, p.yaw);
+
+    if (def.slot === 'primary') {
+      if (p.boughtThisRound.primary?.item === wid) delete p.boughtThisRound.primary;
+      p.hasPrimary = false;
+      p.weaponId = p.loadout.secondary || 'gun_a';
+    } else {
+      if (p.boughtThisRound.secondary?.item === wid) delete p.boughtThisRound.secondary;
+      p.weaponId = p.hasPrimary ? p.loadout.primary : 'knife';
+    }
+    p.reloadUntil = 0;
+
+    this.emitLoadoutState(p, { immediate: true });
     this.broadcastRoomState();
     return true;
   }
@@ -1436,6 +1462,12 @@ export class GameRoom {
         b.actionProgress = 0;
         act.score += 150;
         this.sink.emitToRoom(this.roomId, 'bomb:event', { type: 'planted', siteId: site, actorName: act.nickname });
+        for (const bp of this.players.values()) {
+          if (bp.botAI) {
+            bp.botAI.path = [];
+            bp.botAI.nextDecisionAt = 0;
+          }
+        }
       } else {
         b.status = 'defused';
         b.actorId = '';
@@ -1453,7 +1485,6 @@ export class GameRoom {
     const p = this.players.get(playerId);
     if (!p || p.isBot || !p.alive) return;
 
-    // During rounds prep phase, allow looking/weapon switch but keep player at spawn
     if (this.isRoundMode() && this.roundPhase === 'prep') {
       p.yaw = Number.isFinite(input.yaw) ? input.yaw : p.yaw;
       p.pitch = Math.max(-1.5, Math.min(1.5, Number.isFinite(input.pitch) ? input.pitch : 0));
@@ -1468,7 +1499,6 @@ export class GameRoom {
       return;
     }
 
-    // Validate finite numbers and basic anti-teleport clamp
     const nextPos: Vec3 = {
       x: Number.isFinite(input.x) ? input.x : p.pos.x,
       y: Number.isFinite(input.y) ? Math.max(0.2, Math.min(18, input.y)) : p.pos.y,
@@ -1479,7 +1509,6 @@ export class GameRoom {
     const dz = nextPos.z - p.pos.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
     if (dist > 4.5) {
-      // Soft clamp unusually large jumps
       nextPos.x = p.pos.x + (dx / dist) * 4.5;
       nextPos.z = p.pos.z + (dz / dist) * 4.5;
     }
@@ -1506,10 +1535,7 @@ export class GameRoom {
     }
 
     p.animState = input.animState || 'idle';
-
-    // Record lag compensation history (keep last 650ms for smooth interpolated rewind)
-    const now = Date.now();
-    this.recordHistorySample(p, now);
+    this.recordHistorySample(p, Date.now());
   }
 
   private recordHistorySample(p: ServerPlayer, now: number): void {
@@ -1637,7 +1663,6 @@ export class GameRoom {
     const p = this.players.get(playerId);
     if (!p || !p.alive || p.isBot) return false;
 
-    // Find closest dropped weapon within PICKUP_RADIUS
     let bestIdx = -1;
     let bestDistSq = PICKUP_RADIUS * PICKUP_RADIUS;
     for (let i = 0; i < this.droppedWeapons.length; i++) {
@@ -1668,7 +1693,6 @@ export class GameRoom {
       this.spawnDroppedWeapon(oldWeaponId, oldAmmo, p.pos, p.yaw);
     }
 
-    // Equip the picked-up weapon with its exact preserved remaining ammo
     p.loadout[slot] = picked.weaponId;
     p.weaponId = picked.weaponId;
     p.ammoByWeapon[picked.weaponId] = picked.ammo;
@@ -1714,7 +1738,6 @@ export class GameRoom {
       g.pos.y += g.vel.y * dt;
       g.pos.z += g.vel.z * dt;
 
-      // Floor bounce (use Dust 2 real floor elevation so grenades never fall under the map!)
       const floorY =
         this.settings.mapId === 'de_dust2'
           ? (sampleDust2FloorY(g.pos.x, g.pos.z) ?? sampleDust2FloorY(prevX, prevZ) ?? 0)
@@ -1730,7 +1753,6 @@ export class GameRoom {
         g.vel.z *= 0.72;
       }
 
-      // Dust 2 wall bounce
       if (this.settings.mapId === 'de_dust2' && isDust2Blocked(g.pos.x, g.pos.z)) {
         const hitX = isDust2Blocked(g.pos.x, prevZ);
         const hitZ = isDust2Blocked(prevX, g.pos.z);
@@ -1750,7 +1772,6 @@ export class GameRoom {
         }
       }
 
-      // Arena perimeter bounce
       if (g.pos.x < -map.arenaHalfX + r) {
         g.pos.x = -map.arenaHalfX + r;
         g.vel.x = Math.abs(g.vel.x) * 0.55;
@@ -1766,7 +1787,6 @@ export class GameRoom {
         g.vel.z = -Math.abs(g.vel.z) * 0.55;
       }
 
-      // Bounce off map walls & props
       for (let c = 0; c < colliders.length; c++) {
         const b = colliders[c];
         if (b.kind === 'wall') continue;
@@ -1777,7 +1797,6 @@ export class GameRoom {
           g.pos.z + r > b.minZ &&
           g.pos.z - r < b.maxZ
         ) {
-          // Reflect along axis of entry
           const wasOutX = prevX + r <= b.minX || prevX - r >= b.maxX;
           const wasOutZ = prevZ + r <= b.minZ || prevZ - r >= b.maxZ;
           if (wasOutX && !wasOutZ) {
@@ -1793,7 +1812,6 @@ export class GameRoom {
         }
       }
 
-      // Fuse countdown using simulated dt so deterministic tests work cleanly
       g.fuseSec -= dt;
       if (g.fuseSec <= 0 || now >= g.explodeAt) {
         this.detonateGrenade(g);
@@ -1876,7 +1894,6 @@ export class GameRoom {
     for (const victim of this.players.values()) {
       if (!victim.alive) continue;
       const isSelf = victim.id === g.ownerId;
-      // No friendly fire on teammates
       if (victim.team === g.team && !isSelf) continue;
 
       const targetCenter: Vec3 = {
@@ -1890,15 +1907,14 @@ export class GameRoom {
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (dist > GRENADE_RADIUS) continue;
 
-      // Wall occlusion prevents blasting through thick walls
       if (!hasLineOfSight(blastOrigin, targetCenter, this.settings.mapId)) {
         continue;
       }
 
       const falloff =
-        dist <= 2.2
+        dist <= 1.6
           ? 1.0
-          : Math.max(0.18, 1 - (dist - 2.2) / (GRENADE_RADIUS - 2.2));
+          : Math.max(0.15, 1 - (dist - 1.6) / (GRENADE_RADIUS - 1.6));
       let rawDmg = Math.round(GRENADE_MAX_DAMAGE * falloff);
       if (isSelf) rawDmg = Math.round(rawDmg * 0.45);
       if (rawDmg <= 0) continue;
@@ -1946,7 +1962,6 @@ export class GameRoom {
     const clampedRewind = Math.min(300, Math.max(0, rewindMs));
     const targetTime = now - clampedRewind;
 
-    // Interpolate between newest history sample and live position if targetTime is after newest sample
     const newest = target.history[target.history.length - 1];
     if (targetTime >= newest.time) {
       const span = Math.max(1, now - newest.time);
@@ -1961,7 +1976,6 @@ export class GameRoom {
       };
     }
 
-    // Linearly interpolate between bracketing history samples
     for (let i = target.history.length - 2; i >= 0; i--) {
       const a = target.history[i];
       const b = target.history[i + 1];
@@ -2006,7 +2020,6 @@ export class GameRoom {
     shooter.weaponId = weaponId;
     const weapon = WEAPONS[weaponId];
 
-    // Finish pending reload if expired
     if (shooter.reloadUntil > 0 && shooter.reloadUntil <= now) {
       shooter.ammoByWeapon[weaponId] = weapon.magSize;
       shooter.reloadUntil = 0;
@@ -2022,7 +2035,6 @@ export class GameRoom {
     }
     shooter.lastShotAt = now;
 
-    // Server-anchored eye origin with safe corner-peek reconciliation (prevents wall-clipping stale shots!)
     const eyeH = shooter.crouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
     const serverOrigin: Vec3 = {
       x: shooter.pos.x,
@@ -2055,7 +2067,6 @@ export class GameRoom {
       }
     }
 
-    // Account for half RTT + client interpolation buffer (~68ms) across BOTH humans and bots
     const interpCompensationMs = 68;
     const rewindMs = Math.min(300, Math.max(0, shooter.ping * 0.5 + interpCompensationMs));
     const targets: CombatTarget[] = [];
@@ -2091,7 +2102,6 @@ export class GameRoom {
     weaponId: WeaponId,
     res: ReturnType<typeof resolveAuthoritativeShot>
   ): void {
-    // Broadcast tracers to all players (cap shotgun broadcast to 4 representative tracers for bandwidth)
     const step = res.pellets.length > 4 ? 2 : 1;
     for (let i = 0; i < res.pellets.length; i += step) {
       const pel = res.pellets[i];
@@ -2107,7 +2117,6 @@ export class GameRoom {
       this.sink.emitToRoom(this.roomId, 'combat:shot', shotMsg);
     }
 
-    // Apply aggregated damage per victim
     for (const [victimId, dmgInfo] of res.damageByTarget.entries()) {
       const victim = this.players.get(victimId);
       if (!victim || !victim.alive) continue;
@@ -2161,7 +2170,6 @@ export class GameRoom {
       victim.botAI.alive = false;
     }
 
-    // Drop victim's active weapon (never drop knife!) with its exact remaining ammo for 15 seconds
     const dropWid: WeaponId =
       victim.weaponId === 'knife'
         ? victim.hasPrimary
@@ -2299,7 +2307,7 @@ export class GameRoom {
   private startLoop(): void {
     this.stopLoop();
     this.lastTickAt = Date.now();
-    this.tickHandle = setInterval(() => this.tick(), 50); // 20 Hz
+    this.tickHandle = setInterval(() => this.tick(), 50);
   }
 
   stopLoop(): void {
@@ -2309,7 +2317,6 @@ export class GameRoom {
     }
   }
 
-  /** Exposed publicly for deterministic automated testing */
   tick(customDtSec?: number): void {
     if (this.status !== 'playing') return;
 
@@ -2317,7 +2324,6 @@ export class GameRoom {
     const dt = customDtSec ?? Math.min(0.15, (now - this.lastTickAt) / 1000);
     this.lastTickAt = now;
 
-    // 1. Finish expired reloads & handle TDM/Domination respawns
     for (const p of this.players.values()) {
       if (p.reloadUntil > 0 && p.reloadUntil <= now) {
         p.ammoByWeapon[p.weaponId] = WEAPONS[p.weaponId].magSize;
@@ -2366,7 +2372,6 @@ export class GameRoom {
       }
     }
 
-    // 2. Step Active Grenades, Smoke Clouds & Dropped Weapons
     this.stepGrenades(dt, now);
     for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
       this.smokeClouds[i].lifeSec -= dt;
@@ -2376,7 +2381,6 @@ export class GameRoom {
     }
     this.stepDroppedWeapons(dt);
 
-    // 3. Step AI Bots
     const canCombat = !this.isRoundMode() || this.roundPhase === 'live';
     const perception = Array.from(this.players.values()).map((p) => ({
       id: p.id,
@@ -2405,7 +2409,6 @@ export class GameRoom {
             crouching: t.crouching,
             pos: t.pos,
           }));
-          // Bots have slight human-like aim inaccuracy (0.048 rad)
           const res = resolveAuthoritativeShot(
             p.id,
             p.team,
@@ -2420,21 +2423,21 @@ export class GameRoom {
           this.applyShotResults(p, origin, bot.weaponId, res);
         },
         this.settings.mapId,
-        this.smokeClouds
+        this.smokeClouds,
+        this.bombState
       );
       p.yaw = p.botAI.yaw;
       p.pitch = p.botAI.pitch;
       p.animState = p.botAI.animState;
+      p.bombAction = !!p.botAI.bombAction;
     }
 
-    // Record lag compensation history for ALL alive players (both bots and humans) every tick!
     for (const p of this.players.values()) {
       if (p.alive) {
         this.recordHistorySample(p, now);
       }
     }
 
-    // 3. Mode-specific timers & scoring
     if (this.settings.mode === 'domination') {
       this.stepDomination(dt);
     } else if (this.settings.mode === 'bomb') {
@@ -2447,7 +2450,6 @@ export class GameRoom {
         if (this.roundTimerSec <= 0) {
           this.roundPhase = 'live';
           this.roundTimerSec = 0;
-          // Start the 10-second buy countdown when the round goes live
           for (const pl of this.players.values()) {
             pl.spawnedAt = now;
           }
@@ -2483,7 +2485,6 @@ export class GameRoom {
         }
       }
     } else {
-      // TDM & Domination match countdown
       this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
       if (this.timeRemainingSec <= 0 && this.status === 'playing') {
         const winner: TeamId | 'draw' =
@@ -2497,7 +2498,6 @@ export class GameRoom {
       }
     }
 
-    // 4. Broadcast Snapshot
     if (this.status === 'playing') {
       this.sink.emitToRoom(this.roomId, 'game:snapshot', this.buildSnapshot(now));
     }
@@ -2552,7 +2552,6 @@ export class GameRoom {
       }
     }
 
-    // Award points every 1.0s per owned zone
     this.domScoreAccum += dt;
     if (this.domScoreAccum >= 1.0) {
       const ticks = Math.floor(this.domScoreAccum);
