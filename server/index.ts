@@ -52,7 +52,6 @@ app.get('/api/rooms', (_req, res) => {
   res.json(roomManager.getPublicRooms());
 });
 
-// Serve production Vite client build if present
 const clientDistCandidates = [
   path.resolve(__dirname, '../../client/dist'),
   path.resolve(__dirname, '../client/dist'),
@@ -307,6 +306,11 @@ io.on('connection', (socket) => {
   socket.on('player:pickupWeapon', () => {
     const room = roomManager.getPlayerRoom(socket.id);
     room?.handlePlayerPickupWeapon(socket.id);
+  });
+
+  socket.on('player:dropWeapon', () => {
+    const room = roomManager.getPlayerRoom(socket.id);
+    room?.handlePlayerDropWeapon(socket.id);
   });
 
   socket.on('player:bombAction', (payload: { active?: boolean }) => {
