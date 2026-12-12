@@ -30,12 +30,12 @@ export interface BotEntity {
   reloadUntil: number;
   lastShotAt: number;
   animState: AnimState;
-  // AI memory
   path: number[];
   strafeDir: number;
   strafeSwitchAt: number;
   nextDecisionAt: number;
   blindUntil?: number;
+  bombAction?: boolean;
 }
 
 export interface EnemyPerception {
@@ -44,6 +44,13 @@ export interface EnemyPerception {
   pos: Vec3;
   alive: boolean;
   crouching: boolean;
+}
+
+export interface BombInfoForBot {
+  status: 'none' | 'planted' | 'defused' | 'exploded';
+  siteId: string;
+  pos: Vec3;
+  targetSite?: string;
 }
 
 function findNearestWaypoint(waypoints: Waypoint[], x: number, z: number): number {
@@ -72,7 +79,12 @@ function bfsPath(waypoints: Waypoint[], startId: number, goalId: number): number
     if (curr === goalId) break;
     const wp = waypoints[curr];
     if (!wp) continue;
-    for (const nb of wp.neighbors) {
+    const nbs = [...wp.neighbors];
+    for (let i = nbs.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [nbs[i], nbs[j]] = [nbs[j], nbs[i]];
+    }
+    for (const nb of nbs) {
       if (!cameFrom.has(nb)) {
         cameFrom.set(nb, curr);
         queue.push(nb);
@@ -96,8 +108,32 @@ function pickGoalWaypoint(
   bot: BotEntity,
   mode: GameMode,
   zones: CaptureZoneState[],
-  enemies: EnemyPerception[]
+  enemies: EnemyPerception[],
+  bomb?: BombInfoForBot
 ): number {
+  if (mode === 'bomb' && bomb) {
+    if (bomb.status === 'planted') {
+      if (bot.team === 'omega') {
+        const siteWp = waypoints.find((w) => w.zone === bomb.siteId);
+        if (siteWp) return siteWp.id;
+        return findNearestWaypoint(waypoints, bomb.pos.x, bomb.pos.z);
+      } else {
+        // Alpha guards defensive perimeter (4m - 13.5m) around planted C4
+        const guardCandidates = waypoints.filter((w) => {
+          const d = Math.hypot(w.x - bomb.pos.x, w.z - bomb.pos.z);
+          return d >= 4.0 && d <= 13.5;
+        });
+        if (guardCandidates.length > 0) {
+          return guardCandidates[Math.floor(Math.random() * guardCandidates.length)].id;
+        }
+        return findNearestWaypoint(waypoints, bomb.pos.x, bomb.pos.z);
+      }
+    } else if (bot.team === 'alpha' && bomb.targetSite) {
+      const targetWp = waypoints.find((w) => w.zone === bomb.targetSite);
+      if (targetWp && Math.random() < 0.88) return targetWp.id;
+    }
+  }
+
   if (mode === 'domination') {
     const targetZones = zones.filter((z) => z.owner !== bot.team || z.contested);
     if (targetZones.length > 0 && Math.random() < 0.85) {
@@ -118,13 +154,11 @@ function pickGoalWaypoint(
 }
 
 function canBotStepTo(fromX: number, fromZ: number, x: number, z: number, curY: number): number | null {
-  // Check midpoint and endpoint so bots can never step across a thin wall
   const midX = (fromX + x) * 0.5;
   const midZ = (fromZ + z) * 0.5;
   if (isDust2Blocked(midX, midZ) || isDust2Blocked(x, z)) return null;
   const fy = sampleDust2FloorY(x, z);
   if (fy === null) return null;
-  // Never teleport upward onto rooftops or high ledges (>1.1m step-up)
   if (fy > curY + 1.1) return null;
   return fy;
 }
@@ -168,12 +202,15 @@ export function stepBotAI(
   canMoveAndShoot: boolean,
   onBotFire: (bot: BotEntity, origin: Vec3, dir: Vec3) => void,
   mapId: MapId = DEFAULT_MAP_ID,
-  smokeClouds: { pos: Vec3; radius: number; lifeSec: number }[] = []
+  smokeClouds: { pos: Vec3; radius: number; lifeSec: number }[] = [],
+  bomb?: BombInfoForBot
 ): void {
   if (!bot.alive) {
     bot.animState = 'death';
+    bot.bombAction = false;
     return;
   }
+  bot.bombAction = false;
   if (!canMoveAndShoot) {
     bot.animState = 'idle';
     return;
@@ -187,6 +224,8 @@ export function stepBotAI(
     y: bot.pos.y + PLAYER_EYE_HEIGHT,
     z: bot.pos.z,
   };
+  const botFwdX = -Math.sin(bot.yaw);
+  const botFwdZ = -Math.cos(bot.yaw);
 
   if (bot.reloadUntil > now) {
     bot.animState = 'reload';
@@ -195,7 +234,7 @@ export function stepBotAI(
   }
 
   let visibleEnemy: EnemyPerception | null = null;
-  let visibleDist = 58;
+  let visibleDist = 54;
   const isBlinded = (bot.blindUntil ?? 0) > now;
 
   if (!isBlinded) {
@@ -204,7 +243,13 @@ export function stepBotAI(
       const dx = p.pos.x - bot.pos.x;
       const dz = p.pos.z - bot.pos.z;
       const dist = Math.sqrt(dx * dx + dz * dz);
-      if (dist < visibleDist) {
+      if (dist < visibleDist && dist > 0.01) {
+        // Bots only see inside their ~130° forward cone unless enemy is very close (< 3.8m)
+        const dot = (botFwdX * dx + botFwdZ * dz) / dist;
+        const inFov = dot >= 0.42;
+        const closeProximity = dist <= 3.8;
+        if (!inFov && !closeProximity) continue;
+
         const targetEye: Vec3 = {
           x: p.pos.x,
           y: p.pos.y + (p.crouching ? 0.9 : 1.35),
@@ -218,12 +263,13 @@ export function stepBotAI(
     }
   }
 
-  const moveSpeed = 5.4 * weapon.moveSpeedMult;
+  const moveSpeed = 4.7 * weapon.moveSpeedMult;
   let moved = false;
+  const isOmegaDefuser = mode === 'bomb' && bomb?.status === 'planted' && bot.team === 'omega';
 
-  if (visibleEnemy) {
+  if (visibleEnemy && !(isOmegaDefuser && visibleDist > 7.5)) {
     const dx = visibleEnemy.pos.x - bot.pos.x;
-    const dy = (visibleEnemy.pos.y + 1.3) - eyePos.y;
+    const dy = (visibleEnemy.pos.y + 1.25) - eyePos.y;
     const dz = visibleEnemy.pos.z - bot.pos.z;
     const horizDist = Math.sqrt(dx * dx + dz * dz) || 1;
 
@@ -233,8 +279,8 @@ export function stepBotAI(
     let diff = targetYaw - bot.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    bot.yaw += diff * Math.min(1, dt * 5.2);
-    bot.pitch += (targetPitch - bot.pitch) * Math.min(1, dt * 5.2);
+    bot.yaw += diff * Math.min(1, dt * 5.0);
+    bot.pitch += (targetPitch - bot.pitch) * Math.min(1, dt * 5.0);
 
     if (now > bot.strafeSwitchAt) {
       bot.strafeDir = Math.random() < 0.5 ? -1 : 1;
@@ -275,7 +321,7 @@ export function stepBotAI(
       resolvePlayerCollision(bot.pos, false, undefined, mapId);
     }
 
-    const minIntervalMs = Math.max((60_000 / weapon.fireRateRpm) * 1.85, 220);
+    const minIntervalMs = Math.max((60_000 / weapon.fireRateRpm) * 1.9, 230);
     if (
       Math.abs(diff) < 0.22 &&
       bot.reloadUntil <= now &&
@@ -284,7 +330,7 @@ export function stepBotAI(
       if (bot.ammo > 0) {
         bot.ammo -= 1;
         bot.lastShotAt = now;
-        const botSpread = 0.085;
+        const botSpread = 0.088;
         const rx = -Math.sin(bot.yaw) * Math.cos(bot.pitch) + (Math.random() - 0.5) * 2 * botSpread;
         const ry = Math.sin(bot.pitch) + (Math.random() - 0.5) * 2 * botSpread;
         const rz = -Math.cos(bot.yaw) * Math.cos(bot.pitch) + (Math.random() - 0.5) * 2 * botSpread;
@@ -313,11 +359,56 @@ export function stepBotAI(
     return;
   }
 
+  // Bomb mode objective interaction when no enemy in immediate sight
+  if (mode === 'bomb' && bomb && bomb.status === 'planted') {
+    const bdx = bomb.pos.x - bot.pos.x;
+    const bdz = bomb.pos.z - bot.pos.z;
+    const bdist = Math.hypot(bdx, bdz);
+    if (bot.team === 'omega') {
+      if (bdist <= 2.35) {
+        bot.bombAction = true;
+        bot.animState = 'defuse';
+        return;
+      } else if (bdist < 22.0 && hasLineOfSight(eyePos, { x: bomb.pos.x, y: bomb.pos.y + 0.5, z: bomb.pos.z }, mapId)) {
+        const dir2x = bdx / Math.max(0.01, bdist);
+        const dir2z = bdz / Math.max(0.01, bdist);
+        const tyaw = Math.atan2(-dir2x, -dir2z);
+        let dYaw = tyaw - bot.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        bot.yaw += dYaw * Math.min(1, dt * 8.0);
+        const nx = bot.pos.x + dir2x * moveSpeed * dt;
+        const nz = bot.pos.z + dir2z * moveSpeed * dt;
+        const fy = canBotStepTo(bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
+        if (fy !== null) {
+          bot.pos.x = nx;
+          bot.pos.z = nz;
+          bot.pos.y = fy;
+        }
+        resolvePlayerCollision(bot.pos, false, undefined, mapId);
+        bot.animState = 'run';
+        return;
+      }
+    } else if (bot.team === 'alpha') {
+      if (bdist >= 4.2 && bdist <= 9.2 && hasLineOfSight(eyePos, { x: bomb.pos.x, y: bomb.pos.y + 0.5, z: bomb.pos.z }, mapId)) {
+        const dir2x = bdx / Math.max(0.01, bdist);
+        const dir2z = bdz / Math.max(0.01, bdist);
+        const tyaw = Math.atan2(-dir2x, -dir2z);
+        let dYaw = tyaw - bot.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        bot.yaw += dYaw * Math.min(1, dt * 5.0);
+        bot.animState = 'idle';
+        return;
+      }
+    }
+  }
+
   if (bot.path.length === 0 || now > bot.nextDecisionAt) {
     const startWp = findNearestWaypoint(waypoints, bot.pos.x, bot.pos.z);
-    const goalWp = pickGoalWaypoint(waypoints, bot, mode, zones, allPlayers);
+    const goalWp = pickGoalWaypoint(waypoints, bot, mode, zones, allPlayers, bomb);
     bot.path = bfsPath(waypoints, startWp, goalWp);
-    bot.nextDecisionAt = now + 7000 + Math.random() * 5000;
+    bot.nextDecisionAt = now + (mode === 'bomb' && bomb?.status === 'planted' ? 2800 : 7000 + Math.random() * 5000);
   }
 
   if (mode === 'domination') {
@@ -347,11 +438,11 @@ export function stepBotAI(
       if (sdx * sdx + sdz * sdz < 0.42 * 0.42) {
         let bestX = Math.cos(Math.random() * Math.PI * 2);
         let bestZ = Math.sin(Math.random() * Math.PI * 2);
-        for (let a = 0; a < 8; a++) {
-          const ang = (a * Math.PI) / 4 + Math.random() * 0.25;
+        for (let a = 0; a < 12; a++) {
+          const ang = (a * Math.PI * 2) / 12 + Math.random() * 0.15;
           const cx = Math.cos(ang);
           const cz = Math.sin(ang);
-          if (canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + cx * 1.15, bot.pos.z + cz * 1.15, bot.pos.y) !== null) {
+          if (canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + cx * 1.25, bot.pos.z + cz * 1.25, bot.pos.y) !== null) {
             bestX = cx;
             bestZ = cz;
             break;
@@ -380,52 +471,72 @@ export function stepBotAI(
       moved = true;
     } else {
       const wp = waypoints[bot.path[0]];
-    if (!wp) {
-      bot.path.shift();
-    } else {
-      const dx = wp.x - bot.pos.x;
-      const dz = wp.z - bot.pos.z;
-      const dist = Math.sqrt(dx * dx + dz * dz);
-
-      if (dist < 1.8) {
+      if (!wp) {
         bot.path.shift();
       } else {
-        const targetYaw = Math.atan2(-dx, -dz);
-        let diff = targetYaw - bot.yaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        bot.yaw += diff * Math.min(1, dt * 7);
-        bot.pitch *= Math.max(0, 1 - dt * 6);
+        const dx = wp.x - bot.pos.x;
+        const dz = wp.z - bot.pos.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
 
-        const nx = bot.pos.x + (dx / dist) * moveSpeed * dt;
-        const nz = bot.pos.z + (dz / dist) * moveSpeed * dt;
-        const directY = canBotStepTo(bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
-        if (directY !== null) {
-          bot.pos.x = nx;
-          bot.pos.z = nz;
-          bot.pos.y = directY;
+        if (dist < 1.8) {
+          bot.path.shift();
         } else {
-          // Slide around Dust 2 doorframe/wall without climbing onto rooftops
-          const px1 = bot.pos.x + (-dz / dist) * moveSpeed * dt;
-          const pz1 = bot.pos.z + (dx / dist) * moveSpeed * dt;
-          const px2 = bot.pos.x + (dz / dist) * moveSpeed * dt;
-          const pz2 = bot.pos.z + (-dx / dist) * moveSpeed * dt;
-          const y1 = canBotStepTo(bot.pos.x, bot.pos.z, px1, pz1, bot.pos.y);
-          const y2 = canBotStepTo(bot.pos.x, bot.pos.z, px2, pz2, bot.pos.y);
-          if (y1 !== null) {
-            bot.pos.x = px1;
-            bot.pos.z = pz1;
-            bot.pos.y = y1;
-          } else if (y2 !== null) {
-            bot.pos.x = px2;
-            bot.pos.z = pz2;
-            bot.pos.y = y2;
+          const targetYaw = Math.atan2(-dx, -dz);
+          let diff = targetYaw - bot.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          bot.yaw += diff * Math.min(1, dt * 7);
+          bot.pitch *= Math.max(0, 1 - dt * 6);
+
+          const dirX = dx / dist;
+          const dirZ = dz / dist;
+          // Whisker feelers around doorframe corners
+          const ang34 = (34 * Math.PI) / 180;
+          const lx = dirX * Math.cos(ang34) - dirZ * Math.sin(ang34);
+          const lz = dirX * Math.sin(ang34) + dirZ * Math.cos(ang34);
+          const rx = dirX * Math.cos(-ang34) - dirZ * Math.sin(-ang34);
+          const rz = dirX * Math.sin(-ang34) + dirZ * Math.cos(-ang34);
+          const leftBlocked = canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + lx * 0.9, bot.pos.z + lz * 0.9, bot.pos.y) === null;
+          const rightBlocked = canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + rx * 0.9, bot.pos.z + rz * 0.9, bot.pos.y) === null;
+
+          let moveX = dirX;
+          let moveZ = dirZ;
+          if (leftBlocked && !rightBlocked) {
+            moveX = rx;
+            moveZ = rz;
+          } else if (rightBlocked && !leftBlocked) {
+            moveX = lx;
+            moveZ = lz;
           }
+
+          const nx = bot.pos.x + moveX * moveSpeed * dt;
+          const nz = bot.pos.z + moveZ * moveSpeed * dt;
+          const directY = canBotStepTo(bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
+          if (directY !== null) {
+            bot.pos.x = nx;
+            bot.pos.z = nz;
+            bot.pos.y = directY;
+          } else {
+            const px1 = bot.pos.x + (-dirZ) * moveSpeed * dt;
+            const pz1 = bot.pos.z + dirX * moveSpeed * dt;
+            const px2 = bot.pos.x + dirZ * moveSpeed * dt;
+            const pz2 = bot.pos.z + (-dirX) * moveSpeed * dt;
+            const y1 = canBotStepTo(bot.pos.x, bot.pos.z, px1, pz1, bot.pos.y);
+            const y2 = canBotStepTo(bot.pos.x, bot.pos.z, px2, pz2, bot.pos.y);
+            if (y1 !== null) {
+              bot.pos.x = px1;
+              bot.pos.z = pz1;
+              bot.pos.y = y1;
+            } else if (y2 !== null) {
+              bot.pos.x = px2;
+              bot.pos.z = pz2;
+              bot.pos.y = y2;
+            }
+          }
+          resolvePlayerCollision(bot.pos, false, undefined, mapId);
+          moved = true;
         }
-        resolvePlayerCollision(bot.pos, false, undefined, mapId);
-        moved = true;
       }
-    }
     }
   }
 
