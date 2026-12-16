@@ -67,6 +67,7 @@ export class PlayerController {
   touchCrouching = false;
   touchAds = false;
   private touchFiring = false;
+  strafeInput = 0;
 
   private get inputActive(): boolean {
     return this.pointerLocked || this.fallbackActive || this.mobileActive;
@@ -88,6 +89,8 @@ export class PlayerController {
   onReload?: () => void;
   onThrowGrenade?: (origin: Vec3, dir: Vec3) => void;
   onPickupWeapon?: () => void;
+  onInspect?: () => void;
+  onLookSway?: (dx: number, dy: number) => void;
   onPointerLockChange?: (locked: boolean) => void;
 
   constructor(
@@ -185,6 +188,7 @@ export class PlayerController {
     this.yaw -= dx * this.sensitivity * adsScale;
     this.pitch -= dy * this.sensitivity * adsScale;
     this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch));
+    this.onLookSway?.(dx * 0.7, dy * 0.7);
   }
 
   setTouchFire(down: boolean): void {
@@ -211,6 +215,7 @@ export class PlayerController {
     if (this.alive && !this.frozen && this.grounded) {
       this.velY = 6.9;
       this.grounded = false;
+      this.sound.playJump();
     }
   }
 
@@ -311,6 +316,8 @@ export class PlayerController {
       this.onThrowGrenade?.(origin, this.getForwardDir());
     } else if (e.code === 'KeyF' && !e.repeat && this.alive) {
       this.onPickupWeapon?.();
+    } else if (e.code === 'KeyI' && !e.repeat && this.alive && !this.frozen) {
+      this.onInspect?.();
     }
   };
 
@@ -340,6 +347,7 @@ export class PlayerController {
     this.yaw -= dx * this.sensitivity * adsScale;
     this.pitch -= dy * this.sensitivity * adsScale;
     this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch));
+    this.onLookSway?.(dx, dy);
   };
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -376,6 +384,9 @@ export class PlayerController {
     this.reloadingUntil = 0;
     if (this.ammoByWeapon[id] === undefined) {
       this.ammoByWeapon[id] = WEAPONS[id].magSize;
+    }
+    if (this.alive) {
+      this.sound.playWeaponDraw();
     }
   }
 
@@ -427,6 +438,7 @@ export class PlayerController {
       const keyStrafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
       const fwd = Math.abs(this.touchMoveY) > 0.08 ? this.touchMoveY : keyFwd;
       const strafe = Math.abs(this.touchMoveX) > 0.08 ? this.touchMoveX : keyStrafe;
+      this.strafeInput = strafe;
       isMoving = Math.abs(fwd) > 0.08 || Math.abs(strafe) > 0.08;
       isSprinting =
         (this.keys.has('ShiftLeft') || this.touchSprinting) &&
@@ -470,14 +482,20 @@ export class PlayerController {
       if (this.keys.has('Space') && this.grounded) {
         this.velY = 6.9;
         this.grounded = false;
+        this.sound.playJump();
       }
 
       // Gravity
+      const wasGrounded = this.grounded;
+      const preLandVelY = this.velY;
       this.velY -= 19.5 * dt;
       this.pos.y += this.velY * dt;
 
       const hitGround = resolvePlayerCollision(this.pos, crouching, undefined, this.mapId);
       if (hitGround && this.velY <= 0) {
+        if (!wasGrounded && preLandVelY < -3.8) {
+          this.sound.playLand();
+        }
         this.velY = 0;
         this.grounded = true;
       } else if (!hitGround) {

@@ -1,4 +1,5 @@
-import { getMap, getRegionAt } from '@shared/mapData';
+import '@shared/maps/index';
+import { MAP_LIST, getMap, getRegionAt } from '@shared/mapData';
 import type {
   GameMode,
   GameSnapshot,
@@ -33,10 +34,73 @@ import { TouchControls } from './ui/TouchControls';
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const MODE_LABELS: Record<GameMode, string> = {
-  tdm: 'TEAM DEATHMATCH',
-  domination: 'BÖLGE ELE GEÇİRME',
-  rounds: 'TUR TABANLI',
+  bomb: 'BOMBA İMHA',
+  rounds: 'ÖLÜM KALIM',
 };
+
+function getWebMinimapSrc(mapId: MapId): string {
+  const m = getMap(mapId);
+  const src = m.minimapImage;
+  if (src) {
+    return src.startsWith('res://') ? '/' + src.slice(6) : src;
+  }
+  return `/assets/maps/${mapId}_minimap.png`;
+}
+
+function populateMapSelects(): void {
+  const createSel = $<HTMLSelectElement>('create-map');
+  const lobbySel = $<HTMLSelectElement>('lobby-map-select');
+  for (const sel of [createSel, lobbySel]) {
+    if (!sel) continue;
+    sel.innerHTML = '';
+    for (const m of MAP_LIST) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = `${m.name} — ${m.tag}`;
+      sel.appendChild(opt);
+    }
+  }
+}
+
+function renderCreateMapCards(onSelect: (mapId: MapId) => void): void {
+  const wrap = $('create-map-cards');
+  if (!wrap) return;
+  const activeId = ($<HTMLSelectElement>('create-map')?.value || MAP_LIST[0]?.id || 'de_dust2') as MapId;
+  wrap.innerHTML = '';
+  for (const m of MAP_LIST) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `map-card ${m.id === activeId ? 'selected' : ''}`;
+    btn.dataset.mapId = m.id;
+    btn.innerHTML = `
+      <img class="map-card-thumb" src="${getWebMinimapSrc(m.id)}" alt="${escapeHtml(m.name)}" />
+      <div class="map-card-meta">
+        <strong>${escapeHtml(m.name)}</strong>
+        <span>${escapeHtml(m.tag)}</span>
+      </div>
+    `;
+    btn.addEventListener('click', () => onSelect(m.id));
+    wrap.appendChild(btn);
+  }
+}
+
+function syncCreateMapCards(activeMapId: MapId): void {
+  const wrap = $('create-map-cards');
+  if (!wrap) return;
+  wrap.querySelectorAll<HTMLButtonElement>('.map-card').forEach((card) => {
+    card.classList.toggle('selected', card.dataset.mapId === activeMapId);
+  });
+}
+
+function updateLobbyMapPreview(mapId: MapId): void {
+  const m = getMap(mapId);
+  const img = $<HTMLImageElement>('lobby-map-img');
+  const nameEl = $('lobby-map-name');
+  const tagEl = $('lobby-map-tag');
+  if (img) img.src = getWebMinimapSrc(mapId);
+  if (nameEl) nameEl.textContent = m.name.toUpperCase();
+  if (tagEl) tagEl.textContent = m.tag;
+}
 
 let currentRoom: RoomStatePayload | null = null;
 let myLoadout: Loadout = { ...DEFAULT_LOADOUT };
@@ -335,18 +399,14 @@ function renderLobby(
   $('lobby-mode-pill').textContent = MODE_LABELS[state.settings.mode];
   const activeMap = getMap(state.settings.mapId);
   $('lobby-map-pill').textContent = `${activeMap.name.toUpperCase()} · ${activeMap.tag}`;
+  updateLobbyMapPreview(state.settings.mapId);
 
   $<HTMLSelectElement>('lobby-map-select').value = state.settings.mapId;
   $<HTMLSelectElement>('lobby-mode-select').value = state.settings.mode;
   $<HTMLInputElement>('lobby-score-limit').value = String(state.settings.scoreLimit);
   $<HTMLInputElement>('lobby-time-limit').value = String(state.settings.timeLimitSec);
 
-  $('lobby-score-label').textContent =
-    state.settings.mode === 'rounds'
-      ? 'Tur Limiti'
-      : state.settings.mode === 'domination'
-      ? 'Puan Limiti'
-      : 'Öldürme Limiti';
+  $('lobby-score-label').textContent = 'Tur Limiti';
 
   const renderTeamSlots = (team: TeamId, containerId: string, countId: string) => {
     const members = state.players.filter((p) => p.team === team);
@@ -493,6 +553,7 @@ function renderMatchEnd(summary: MatchEndPayload, isHost: boolean): void {
 
 async function bootstrap(): Promise<void> {
   initNickname();
+  populateMapSelects();
   const minimap = new Minimap($<HTMLCanvasElement>('minimap-canvas'));
   let latestSnap: GameSnapshot | null = null;
   let engine!: GameEngine;
@@ -670,6 +731,7 @@ async function bootstrap(): Promise<void> {
 
   touchControls = new TouchControls(engine.controller, {
     onOpenShop: () => openWeaponShop(),
+    onPickupWeapon: () => net.sendPickupWeapon(),
     onTogglePause: () => {
       if (currentRoom?.status !== 'playing') return;
       const pauseEl = $('pause-overlay');
@@ -837,19 +899,72 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  let lastHudTeam: TeamId | '' = '';
+  let lastHudWeaponThumbId: WeaponId | '' = '';
+
   engine.onHudUpdate = (local: LocalPlayerState, snap: GameSnapshot | null) => {
-    // Health
+    const myTeam: TeamId =
+      snap?.players.find((p) => p.id === net.myId)?.team ||
+      currentRoom?.players.find((p) => p.id === net.myId)?.team ||
+      'alpha';
+
+    // Team Emblem Badge (Alpha vs Omega)
+    if (myTeam !== lastHudTeam) {
+      lastHudTeam = myTeam;
+      const badge = $('hud-team-badge');
+      if (badge) {
+        badge.classList.toggle('alpha', myTeam === 'alpha');
+        badge.classList.toggle('omega', myTeam === 'omega');
+      }
+      const glyph = document.getElementById('hud-team-glyph');
+      if (glyph) {
+        glyph.setAttribute(
+          'd',
+          myTeam === 'alpha'
+            ? 'M18 9 L26 25 L22 25 L20.2 21 L15.8 21 L14 25 L10 25 Z M18 14.5 L16.6 18 L19.4 18 Z'
+            : 'M18 10 A7.5 7.5 0 1 1 17.99 10 Z M18 13.5 A4 4 0 1 0 18.01 13.5 Z M11 24 H15.5 V26.5 H11 Z M20.5 24 H25 V26.5 H20.5 Z'
+        );
+      }
+    }
+
+    // Health (Cardless: Team Badge + RED HP Bar + Bold HP Number on Right)
     const hp = Math.max(0, Math.round(local.hp));
-    $('hud-hp-num').textContent = String(hp);
+    const hpNumEl = $('hud-hp-num');
+    hpNumEl.textContent = String(hp);
+    hpNumEl.classList.toggle('low', hp <= 30);
     const hpBar = $('hud-hp-bar');
     hpBar.style.width = `${hp}%`;
     hpBar.classList.toggle('low', hp <= 30);
 
-    // Weapon & Ammo
+    // Weapon & Ammo (Cardless: Ammo on LEFT + Weapon Silhouette on RIGHT)
     const wDef = WEAPONS[local.weaponId];
-    $('hud-weapon-name').textContent = wDef.name;
-    $('hud-ammo-curr').textContent = String(local.ammo);
-    $('hud-ammo-max').textContent = String(local.maxAmmo);
+    $('hud-weapon-name').textContent = wDef.shortName;
+    const isKnife = local.weaponId === 'knife';
+    const ammoCurrEl = $('hud-ammo-curr');
+    ammoCurrEl.textContent = isKnife ? '∞' : String(local.ammo);
+    ammoCurrEl.classList.toggle('low', !isKnife && local.ammo <= Math.max(2, Math.floor(local.maxAmmo * 0.2)));
+    const ammoMaxEl = $('hud-ammo-max');
+    if (ammoMaxEl.parentElement) {
+      ammoMaxEl.parentElement.classList.toggle('hidden', isKnife);
+    }
+    ammoMaxEl.textContent = String(local.maxAmmo);
+
+    if (local.weaponId !== lastHudWeaponThumbId) {
+      const wImg = $<HTMLImageElement>('hud-weapon-img');
+      const thumb = engine.assets?.weaponThumbnails.get(local.weaponId);
+      if (wImg) {
+        if (thumb) {
+          wImg.src = thumb;
+          wImg.classList.remove('hidden');
+          lastHudWeaponThumbId = local.weaponId;
+        } else {
+          wImg.classList.add('hidden');
+          if (engine.assets?.weaponThumbnails.size) {
+            lastHudWeaponThumbId = local.weaponId;
+          }
+        }
+      }
+    }
 
     const reloadWrap = $('hud-reload-wrap');
     reloadWrap.classList.toggle('hidden', !local.isReloading);
@@ -880,35 +995,36 @@ async function bootstrap(): Promise<void> {
       $('hud-omega-score').textContent = String(snap.scores.omega);
       $('hud-timer').textContent = formatTime(snap.timeRemainingSec);
       $('hud-mode-badge').textContent =
-        snap.mode === 'rounds'
-          ? `TUR ${snap.roundNumber}`
-          : snap.mode === 'domination'
-          ? 'BÖLGE ELE GEÇİRME'
-          : 'TDM';
+        snap.mode === 'bomb'
+          ? `BOMBA İMHA · TUR ${snap.roundNumber}`
+          : `ÖLÜM KALIM · TUR ${snap.roundNumber}`;
 
-      const zonesWrap = $('hud-zones');
-      if (snap.mode === 'domination') {
-        zonesWrap.classList.remove('hidden');
-        zonesWrap.innerHTML = snap.zones
-          .map((z) => {
-            const cls = z.contested ? 'contested' : z.owner || '';
-            const pct = Math.abs(Math.round(z.progress));
-            const color = z.progress >= 0 ? '#38bdf8' : '#f43f5e';
-            return `
-              <div class="zone-pill ${cls}">
-                <div>${z.id}${z.contested ? ' ⚔' : ''}</div>
-                <div class="zone-bar"><div class="zone-bar-fill" style="width:${pct}%;background:${color}"></div></div>
-              </div>
-            `;
-          })
-          .join('');
-      } else {
-        zonesWrap.classList.add('hidden');
-      }
+      $('hud-zones').classList.add('hidden');
 
-      // Grenade HUD counter & 10s Spawn-Zone Buy Window sync
+      // Grenade HUD counter, Armor/Kit/Money pills & 10s Spawn-Zone Buy Window sync
       const meSnap = snap.players.find((p) => p.id === net.myId);
       if (meSnap) {
+        const armorEl = $('hud-armor-pill');
+        if (armorEl) {
+          const armorVal = meSnap.armor ?? 0;
+          armorEl.classList.toggle('hidden', armorVal <= 0);
+          if (armorVal > 0) {
+            armorEl.textContent = `ZIRH ${armorVal}${meSnap.hasHelmet ? '+K' : ''}`;
+          }
+        }
+        const kitEl = $('hud-kit-pill');
+        if (kitEl) {
+          kitEl.classList.toggle('hidden', !(meSnap.hasDefuseKit && snap.mode === 'bomb'));
+        }
+        const moneyEl = $('hud-money-pill');
+        if (moneyEl) {
+          const hasMoney = typeof meSnap.money === 'number';
+          moneyEl.classList.toggle('hidden', !hasMoney);
+          if (hasMoney) {
+            moneyEl.textContent = `$${meSnap.money}`;
+          }
+        }
+
         const gPill = $('hud-grenade-pill');
         gPill.textContent = `G · BOMBA (${meSnap.grenades})`;
         gPill.classList.toggle('empty', meSnap.grenades <= 0);
@@ -941,12 +1057,14 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      // Dropped Weapon Pickup Prompt ([F] / Tap)
+      // Dropped Weapon Pickup Preview Card ([F] Desktop / Directly Above Mobile Pickup Button)
       const pickupEl = $('pickup-prompt');
+      let nearest = null as (NonNullable<typeof snap.droppedWeapons>[number]) | null;
       if (local.alive && snap.droppedWeapons && snap.droppedWeapons.length > 0) {
-        let nearest = null as (typeof snap.droppedWeapons)[number] | null;
         let bestD2 = 2.6 * 2.6;
         for (const dw of snap.droppedWeapons) {
+          const dy = Math.abs((dw.y ?? local.pos.y) - local.pos.y);
+          if (dy > 2.2) continue;
           const dx = dw.x - local.pos.x;
           const dz = dw.z - local.pos.z;
           const d2 = dx * dx + dz * dz;
@@ -955,13 +1073,36 @@ async function bootstrap(): Promise<void> {
             nearest = dw;
           }
         }
-        if (nearest) {
-          const wDef = WEAPONS[nearest.weaponId];
-          pickupEl.innerHTML = `<b>[F] YERDEN AL</b> · ${wDef.name} (${nearest.ammo}/${wDef.magSize} Mermi · ${nearest.ttlSec}s)`;
-          pickupEl.classList.remove('hidden');
+      }
+      touchControls.setPickupAvailable(Boolean(nearest));
+      if (nearest) {
+        const wDef = WEAPONS[nearest.weaponId];
+        const thumb = engine.assets?.weaponThumbnails.get(nearest.weaponId);
+        const imgEl = $<HTMLImageElement>('pickup-weapon-img');
+        if (thumb) {
+          if (imgEl.src !== thumb) imgEl.src = thumb;
+          imgEl.classList.remove('hidden');
         } else {
-          pickupEl.classList.add('hidden');
+          imgEl.classList.add('hidden');
         }
+        const keyBadge = $('pickup-key-badge');
+        keyBadge.textContent = touchControls.isEnabled() ? 'AL' : '[F]';
+        $('pickup-weapon-name').textContent = touchControls.isEnabled()
+          ? wDef.shortName
+          : `${wDef.name} AL`;
+        $('pickup-weapon-ammo').textContent = `${nearest.ammo}/${wDef.magSize}`;
+
+        const mobileRect = touchControls.isEnabled() ? touchControls.getPickupButtonRect() : null;
+        if (mobileRect) {
+          pickupEl.classList.add('above-mobile-btn');
+          pickupEl.style.left = `${mobileRect.left + mobileRect.width / 2}px`;
+          pickupEl.style.top = `${Math.max(110, mobileRect.top - 10)}px`;
+        } else {
+          pickupEl.classList.remove('above-mobile-btn');
+          pickupEl.style.left = '';
+          pickupEl.style.top = '';
+        }
+        pickupEl.classList.remove('hidden');
       } else {
         pickupEl.classList.add('hidden');
       }
@@ -1009,9 +1150,7 @@ async function bootstrap(): Promise<void> {
           $('death-killer-hp').textContent = '';
         }
         $('death-sub').textContent =
-          snap.mode === 'rounds'
-            ? 'Rakip gösteriliyor — ardından takım arkadaşı izlenecek'
-            : `${Math.max(1, meSnap.respawnSec)} saniye içinde yeniden doğuluyor...`;
+          'Rakip gösteriliyor — ardından takım arkadaşı izlenecek';
       } else {
         deathEl.classList.add('hidden');
       }
@@ -1021,7 +1160,6 @@ async function bootstrap(): Promise<void> {
     updateDamageIndicators(local.pos, local.yaw);
 
     // Minimap & Live Region Callout
-    const myTeam = currentRoom?.players.find((p) => p.id === net.myId)?.team || 'alpha';
     const activeMapId = snap?.mapId || engine.currentMapId;
     minimap.render(local.pos, local.yaw, myTeam, net.myId, snap, activeMapId);
     const region = getRegionAt(local.pos, activeMapId);
@@ -1057,9 +1195,17 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // Live 3D map preview when changing map selector on Home screen
+  // Live 3D map preview when changing map selector or map cards on Home screen
+  const selectCreateMap = (mapId: MapId) => {
+    const sel = $<HTMLSelectElement>('create-map');
+    if (sel) sel.value = mapId;
+    syncCreateMapCards(mapId);
+    engine.setMap(mapId);
+  };
+  renderCreateMapCards(selectCreateMap);
   $<HTMLSelectElement>('create-map').addEventListener('change', (e) => {
     const mapId = (e.target as HTMLSelectElement).value as MapId;
+    syncCreateMapCards(mapId);
     engine.setMap(mapId);
   });
 

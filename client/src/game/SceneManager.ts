@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DEFAULT_MAP_ID, getMap, type MapDefinition } from '@shared/mapData';
 import type { CaptureZoneState, GameMode, MapId } from '@shared/types';
 import type { LoadedAssets } from './AssetLoader';
@@ -17,9 +18,15 @@ export class SceneManager {
   private zoneVisuals = new Map<string, ZoneVisual>();
   private mapGroup = new THREE.Group();
   private environmentGroup = new THREE.Group();
+  private meshMapGroup = new THREE.Group();
+  private lightsGroup = new THREE.Group();
+  private gltfLoader = new GLTFLoader();
+  private meshMapCache = new Map<string, THREE.Group>();
+  private meshLoadVersion = 0;
   private skyMesh: THREE.Mesh | null = null;
   private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
   private currentMapId: MapId | null = null;
 
   constructor(container: HTMLElement) {
@@ -65,15 +72,36 @@ export class SceneManager {
     this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
 
-    const fill = new THREE.DirectionalLight(0x93c5fd, 0.42);
-    fill.position.set(-45, 28, 35);
-    this.scene.add(fill);
+    this.fillLight = new THREE.DirectionalLight(0x93c5fd, 0.42);
+    this.fillLight.position.set(-45, 28, 35);
+    this.scene.add(this.fillLight);
 
     this.scene.add(this.environmentGroup);
+    this.scene.add(this.meshMapGroup);
+    this.scene.add(this.lightsGroup);
     this.scene.add(this.mapGroup);
 
     this.applyMapEnvironment(getMap(DEFAULT_MAP_ID));
     window.addEventListener('resize', this.onResize);
+  }
+
+  private parseColor(val: string | number | undefined, fallback: number): THREE.Color {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return new THREE.Color(val);
+    }
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return new THREE.Color(val);
+    }
+    return new THREE.Color(fallback);
+  }
+
+  private resolveWebModelUrl(modelPath: string): string {
+    if (modelPath.startsWith('res://')) {
+      return '/' + modelPath.slice('res://'.length);
+    }
+    return modelPath.startsWith('/') || modelPath.startsWith('http')
+      ? modelPath
+      : '/' + modelPath;
   }
 
   private onResize = (): void => {
@@ -85,13 +113,29 @@ export class SceneManager {
   private applyMapEnvironment(map: MapDefinition): void {
     const t = map.theme;
 
-    // Sky fog & lights
-    this.scene.background = new THREE.Color(t.fogColor);
-    this.scene.fog = new THREE.FogExp2(t.fogColor, t.fogDensity);
+    // Sky fog, ACES exposure & lights
+    const fogColor = this.parseColor(t.fogColor, 0xd97d54);
+    this.scene.background = fogColor;
+    this.scene.fog = new THREE.FogExp2(fogColor.getHex(), t.fogDensity);
     this.hemiLight.color.setHex(t.hemiSky);
     this.hemiLight.groundColor.setHex(t.hemiGround);
-    this.sunLight.color.setHex(t.sunColor);
-    this.sunLight.intensity = t.sunIntensity;
+    this.hemiLight.intensity = t.ambientEnergy !== undefined ? Math.max(0.25, t.ambientEnergy * 1.65) : 0.95;
+    this.sunLight.color.copy(this.parseColor(t.sunColor, 0xfff1dc));
+    this.sunLight.intensity = t.sunIntensity * 1.35;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = t.tonemapExposure ?? 1.08;
+
+    // Position directional sun from pitch/yaw degrees
+    const pitchRad = THREE.MathUtils.degToRad(t.sunPitchDeg ?? -48);
+    const yawRad = THREE.MathUtils.degToRad(t.sunYawDeg ?? 34);
+    const dist = 110;
+    const elev = Math.max(0.18, Math.sin(Math.abs(pitchRad)));
+    const horiz = Math.cos(Math.abs(pitchRad));
+    this.sunLight.position.set(
+      Math.sin(yawRad) * horiz * dist,
+      elev * dist,
+      Math.cos(yawRad) * horiz * dist
+    );
 
     // Replace sky gradient dome
     if (this.skyMesh) {
@@ -107,8 +151,14 @@ export class SceneManager {
     skyCanvas.height = 256;
     const sCtx = skyCanvas.getContext('2d')!;
     const grad = sCtx.createLinearGradient(0, 0, 0, 256);
-    for (const [stop, color] of t.skyStops) {
-      grad.addColorStop(stop, color);
+    if (t.skyStops && t.skyStops.length >= 2) {
+      for (const [stop, color] of t.skyStops) {
+        grad.addColorStop(stop, color);
+      }
+    } else {
+      grad.addColorStop(0, t.skyTopColor ?? '#2a6bb8');
+      grad.addColorStop(0.55, t.skyHorizonColor ?? '#ebd3b3');
+      grad.addColorStop(1, t.groundBottomColor ?? '#86684a');
     }
     sCtx.fillStyle = grad;
     sCtx.fillRect(0, 0, 4, 256);
@@ -121,8 +171,139 @@ export class SceneManager {
     );
     this.scene.add(this.skyMesh);
 
-    // Clear previous ground & walls
+    // Per-map point / spot lights
+    this.lightsGroup.clear();
+    if (map.lights && map.lights.length > 0) {
+      for (const ldef of map.lights) {
+        const col = this.parseColor(ldef.color, 0xffcf86);
+        const energy = (ldef.energy ?? 2.0) * 8.0;
+        const range = ldef.range ?? 14.0;
+        const decay = ldef.attenuation ?? 1.5;
+        if (ldef.type === 'spot') {
+          const sl = new THREE.SpotLight(
+            col,
+            energy,
+            range,
+            THREE.MathUtils.degToRad((ldef.spotAngle ?? 52) * 0.5),
+            0.35,
+            decay
+          );
+          sl.position.set(ldef.position[0], ldef.position[1], ldef.position[2]);
+          sl.castShadow = !!ldef.shadow;
+          if (ldef.direction) {
+            sl.target.position.set(
+              ldef.position[0] + ldef.direction[0],
+              ldef.position[1] + ldef.direction[1],
+              ldef.position[2] + ldef.direction[2]
+            );
+            this.lightsGroup.add(sl.target);
+          }
+          this.lightsGroup.add(sl);
+        } else {
+          const pl = new THREE.PointLight(col, energy, range, decay);
+          pl.position.set(ldef.position[0], ldef.position[1], ldef.position[2]);
+          pl.castShadow = !!ldef.shadow;
+          this.lightsGroup.add(pl);
+        }
+      }
+    }
+
+    // Clear previous ground, walls & mesh map
     this.environmentGroup.clear();
+    this.meshMapGroup.clear();
+
+    // Dynamic team spawn markers anchored to each map's actual spawn locations
+    const aSpawn = map.spawnPoints.alpha[0]?.pos;
+    const oSpawn = map.spawnPoints.omega[0]?.pos;
+    const spawnRingGeo = new THREE.RingGeometry(4.4, 5.2, 36);
+    if (aSpawn) {
+      const alphaPadRing = new THREE.Mesh(
+        spawnRingGeo,
+        new THREE.MeshBasicMaterial({ color: 0x17e6b2, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
+      );
+      alphaPadRing.rotation.x = -Math.PI / 2;
+      alphaPadRing.position.set(aSpawn.x, (aSpawn.y ?? 0) + 0.05, aSpawn.z);
+      this.environmentGroup.add(alphaPadRing);
+    }
+    if (oSpawn) {
+      const omegaPadRing = new THREE.Mesh(
+        spawnRingGeo,
+        new THREE.MeshBasicMaterial({ color: 0xff4655, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
+      );
+      omegaPadRing.rotation.x = -Math.PI / 2;
+      omegaPadRing.position.set(oSpawn.x, (oSpawn.y ?? 0) + 0.05, oSpawn.z);
+      this.environmentGroup.add(omegaPadRing);
+    }
+
+    // If GLB mesh map is configured, load it asynchronously (falling back to procedural if unavailable)
+    if (map.meshMap && map.modelPath) {
+      this.loadMeshMap(map);
+      return;
+    }
+
+    this.buildProceduralFallback(map);
+  }
+
+  private loadMeshMap(map: MapDefinition): void {
+    const version = ++this.meshLoadVersion;
+    const url = this.resolveWebModelUrl(map.modelPath!);
+
+    const attachScene = (template: THREE.Group) => {
+      if (version !== this.meshLoadVersion) return;
+      this.meshMapGroup.clear();
+      const root = template.clone(true);
+      const sketchfabNode = root.getObjectByName('Sketchfab_model');
+      const flipYZ = map.modelFlipYZ ?? !!sketchfabNode;
+      const s = map.modelScale ?? 1.0;
+      const off = map.modelOffset ?? { x: 0, y: 0, z: 0 };
+
+      if (flipYZ) {
+        const target = sketchfabNode ?? (root.children.length === 1 ? root.children[0] : root);
+        target.scale.set(s, -s, -s);
+        target.position.set(off.x, off.y, off.z);
+      } else {
+        root.scale.setScalar(s);
+        root.position.set(off.x, off.y, off.z);
+      }
+
+      root.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          if (flipYZ) {
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of mats) {
+              if (mat) mat.side = THREE.DoubleSide;
+            }
+          }
+        }
+      });
+
+      this.meshMapGroup.add(root);
+    };
+
+    const cached = this.meshMapCache.get(url);
+    if (cached) {
+      attachScene(cached);
+      return;
+    }
+
+    this.gltfLoader
+      .loadAsync(url)
+      .then((gltf) => {
+        this.meshMapCache.set(url, gltf.scene);
+        attachScene(gltf.scene);
+      })
+      .catch((err) => {
+        if (version !== this.meshLoadVersion) return;
+        console.warn(`SceneManager: GLB map ${url} failed to load, falling back to procedural geometry`, err);
+        this.buildProceduralFallback(map);
+      });
+  }
+
+  private buildProceduralFallback(map: MapDefinition): void {
+    const t = map.theme;
 
     // Procedural themed ground plane
     const c = document.createElement('canvas');
@@ -172,27 +353,6 @@ export class SceneManager {
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.environmentGroup.add(ground);
-
-    // Dynamic team spawn markers anchored to each map's actual spawn locations
-    const aSpawn = map.spawnPoints.alpha[0].pos;
-    const oSpawn = map.spawnPoints.omega[0].pos;
-    const spawnRingGeo = new THREE.RingGeometry(5.2, 6.2, 36);
-
-    const alphaPadRing = new THREE.Mesh(
-      spawnRingGeo,
-      new THREE.MeshBasicMaterial({ color: 0x17e6b2, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
-    );
-    alphaPadRing.rotation.x = -Math.PI / 2;
-    alphaPadRing.position.set(aSpawn.x, 0.04, aSpawn.z);
-    this.environmentGroup.add(alphaPadRing);
-
-    const omegaPadRing = new THREE.Mesh(
-      spawnRingGeo,
-      new THREE.MeshBasicMaterial({ color: 0xff4655, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
-    );
-    omegaPadRing.rotation.x = -Math.PI / 2;
-    omegaPadRing.position.set(oSpawn.x, 0.04, oSpawn.z);
-    this.environmentGroup.add(omegaPadRing);
 
     // Subtle painted site outlines on the floor for named Site regions
     for (const reg of map.regions) {
@@ -284,7 +444,10 @@ export class SceneManager {
   }
 
   buildMap(assets: LoadedAssets, mapId: MapId = DEFAULT_MAP_ID): void {
-    if (this.currentMapId === mapId && this.mapGroup.children.length > 0) {
+    if (
+      this.currentMapId === mapId &&
+      (this.mapGroup.children.length > 0 || this.meshMapGroup.children.length > 0)
+    ) {
       return;
     }
     this.currentMapId = mapId;
@@ -320,7 +483,7 @@ export class SceneManager {
 
     for (const z of map.captureZones) {
       const group = new THREE.Group();
-      group.position.set(z.position.x, 0.08, z.position.z);
+      group.position.set(z.position.x, (z.position.y ?? 0) + 0.08, z.position.z);
 
       const ringGeo = new THREE.RingGeometry(z.radius - 0.35, z.radius, 48);
       const ringMat = new THREE.MeshBasicMaterial({
@@ -381,24 +544,15 @@ export class SceneManager {
     return tex;
   }
 
-  updateCaptureZones(mode: GameMode, zones: CaptureZoneState[]): void {
-    const show = mode === 'domination';
-    for (const z of zones) {
-      const vis = this.zoneVisuals.get(z.id);
-      if (!vis) continue;
+  updateCaptureZones(mode: GameMode, _zones: CaptureZoneState[]): void {
+    const isBomb = mode === 'bomb';
+    for (const [zid, vis] of this.zoneVisuals.entries()) {
+      const show = isBomb && (zid === 'A' || zid === 'B');
       vis.group.visible = show;
-      if (!show) continue;
-
-      let color = 0xece8e1;
-      if (z.contested) {
-        color = 0xf5d061;
-      } else if (z.owner === 'alpha' || z.progress > 20) {
-        color = 0x17e6b2;
-      } else if (z.owner === 'omega' || z.progress < -20) {
-        color = 0xff4655;
+      if (show) {
+        vis.ringMat.color.setHex(0xffb020);
+        vis.beamMat.color.setHex(0xffb020);
       }
-      vis.ringMat.color.setHex(color);
-      vis.beamMat.color.setHex(color);
     }
   }
 

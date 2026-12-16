@@ -11,7 +11,15 @@ import {
   type TeamId,
   type Vec3,
 } from './types.js';
-import { isDust2Blocked, sampleDust2FloorY } from './dust2Grid.js';
+import {
+  hasGrid,
+  isMapBlocked,
+  registerMapGrid,
+  sampleMapFloorY,
+  type MapGridData,
+} from './mapGrid.js';
+
+export { hasGrid, isMapBlocked, registerMapGrid, sampleMapFloorY, type MapGridData };
 
 export interface Waypoint {
   id: number;
@@ -22,9 +30,25 @@ export interface Waypoint {
   zone?: 'A' | 'B' | 'C';
 }
 
+export interface MapLightDef {
+  type?: 'omni' | 'spot';
+  position: [number, number, number];
+  color?: string | number;
+  energy?: number;
+  range?: number;
+  attenuation?: number;
+  shadow?: boolean;
+  direction?: [number, number, number];
+  spotAngle?: number;
+}
+
 export interface MapTheme {
   skyStops: [number, string][];
-  fogColor: number;
+  skyTopColor?: string;
+  skyHorizonColor?: string;
+  groundHorizonColor?: string;
+  groundBottomColor?: string;
+  fogColor: number | string;
   fogDensity: number;
   groundBase: string;
   groundDetailA: string;
@@ -34,8 +58,15 @@ export interface MapTheme {
   wallSecondaryColor: number;
   wallDarkColor: number;
   wallCapColor: number;
-  sunColor: number;
+  sunColor: number | string;
   sunIntensity: number;
+  sunPitchDeg?: number;
+  sunYawDeg?: number;
+  ambientColor?: string | number;
+  ambientEnergy?: number;
+  tonemapExposure?: number;
+  glowIntensity?: number;
+  ssaoEnabled?: boolean;
   hemiSky: number;
   hemiGround: number;
   minimapBg: string;
@@ -46,12 +77,21 @@ export interface MapDefinition {
   name: string;
   tag: string;
   description: string;
+  meshMap?: boolean;
+  modelPath?: string;
+  modelScale?: number;
+  modelOffset?: Vec3;
+  modelFlipYZ?: boolean;
+  minimapImage?: string;
+  ambientSound?: string;
+  lights?: MapLightDef[];
   arenaHalfX: number;
   arenaHalfZ: number;
   theme: MapTheme;
   regions: MapRegion[];
   captureZones: CaptureZoneDef[];
   spawnPoints: Record<TeamId, { pos: Vec3; yaw: number }[]>;
+  spawnPointsByMode?: Partial<Record<string, Record<TeamId, { pos: Vec3; yaw: number }[]>>>;
   waypoints: Waypoint[];
   walls: MapWall[];
   props: MapProp[];
@@ -70,12 +110,17 @@ const DUST2_COLLIDERS: AABB[] = [
   { minX: -DUST2_HALF_X, maxX: DUST2_HALF_X, minY: 0, maxY: 20, minZ: DUST2_HALF_Z, maxZ: DUST2_HALF_Z + 2, kind: 'wall' },
 ];
 
-export const MAPS: Record<MapId, MapDefinition> = {
+export const MAPS: Record<string, MapDefinition> = {
   de_dust2: {
     id: 'de_dust2',
     name: 'Dust 2',
     tag: 'KLASİK CS HARİTASI · 5v5',
     description: 'Efsanevi Counter-Strike Dust 2 haritası — Uzun A, Kısa (Catwalk), Orta Kapılar ve B Tünelleri.',
+    meshMap: true,
+    modelPath: '/assets/maps/de_dust2.glb',
+    modelScale: 0.0254,
+    modelOffset: { x: 8.128, y: 5.5, z: 28.448 },
+    modelFlipYZ: true,
     arenaHalfX: DUST2_HALF_X,
     arenaHalfZ: DUST2_HALF_Z,
     theme: {
@@ -163,15 +208,36 @@ export const MAPS: Record<MapId, MapDefinition> = {
 
 export const MAP_LIST: MapDefinition[] = Object.values(MAPS);
 
+export function registerMap(def: MapDefinition): void {
+  MAPS[def.id] = def;
+  const idx = MAP_LIST.findIndex((m) => m.id === def.id);
+  if (idx >= 0) {
+    MAP_LIST[idx] = def;
+  } else {
+    MAP_LIST.push(def);
+  }
+}
+
 export function isValidMapId(id: string): id is MapId {
   return id in MAPS;
 }
 
-export function getMap(mapId?: MapId): MapDefinition {
+export function getMap(mapId?: string): MapDefinition {
   return (mapId && MAPS[mapId]) || MAPS[DEFAULT_MAP_ID];
 }
 
-export function getRegionAt(pos: Vec3, mapId: MapId = DEFAULT_MAP_ID): MapRegion | null {
+export function getSpawnPoints(
+  mapId: string,
+  team: TeamId,
+  mode = 'bomb'
+): { pos: Vec3; yaw: number }[] {
+  const m = getMap(mapId);
+  const byMode = m.spawnPointsByMode?.[mode]?.[team];
+  if (byMode && byMode.length > 0) return byMode;
+  return m.spawnPoints[team];
+}
+
+export function getRegionAt(pos: Vec3, mapId: string = DEFAULT_MAP_ID): MapRegion | null {
   const m = getMap(mapId);
   for (const r of m.regions) {
     if (pos.x >= r.minX && pos.x <= r.maxX && pos.z >= r.minZ && pos.z <= r.maxZ) {
@@ -184,10 +250,11 @@ export function getRegionAt(pos: Vec3, mapId: MapId = DEFAULT_MAP_ID): MapRegion
 export function isNearTeamSpawn(
   pos: Vec3,
   team: TeamId,
-  mapId: MapId = DEFAULT_MAP_ID,
-  radius = 16
+  mapId: string = DEFAULT_MAP_ID,
+  radius = 16,
+  mode = 'bomb'
 ): boolean {
-  const spawns = getMap(mapId).spawnPoints[team];
+  const spawns = getSpawnPoints(mapId, team, mode);
   const r2 = radius * radius;
   for (const sp of spawns) {
     const dx = pos.x - sp.pos.x;
@@ -257,23 +324,23 @@ export function raycastWorld(
   origin: Vec3,
   dir: Vec3,
   maxDist: number,
-  mapId: MapId = DEFAULT_MAP_ID
+  mapId: string = DEFAULT_MAP_ID
 ): number {
   const colliders = getMap(mapId).colliders;
   let closest = maxDist;
 
-  if (mapId === 'de_dust2') {
+  if (hasGrid(mapId)) {
     const step = 0.5;
-    // Strict wall & door blocking so bots can never see or shoot through Dust 2 walls/doors
+    // Strict wall & door blocking so bots can never see or shoot through grid walls/doors
     for (let d = 0.75; d < closest - 0.45; d += step) {
       const px = origin.x + dir.x * d;
       const py = origin.y + dir.y * d;
       const pz = origin.z + dir.z * d;
-      if (isDust2Blocked(px, pz)) {
+      if (isMapBlocked(mapId, px, pz)) {
         closest = d;
         break;
       }
-      const fy = sampleDust2FloorY(px, pz);
+      const fy = sampleMapFloorY(mapId, px, pz);
       if (fy !== null && py < fy - 0.12) {
         closest = d;
         break;
@@ -343,7 +410,7 @@ export function resolvePlayerCollision(
   pos: Vec3,
   crouching = false,
   radius = PLAYER_RADIUS,
-  mapId: MapId = DEFAULT_MAP_ID
+  mapId: string = DEFAULT_MAP_ID
 ): boolean {
   const map = getMap(mapId);
   const colliders = map.colliders;
@@ -362,8 +429,8 @@ export function resolvePlayerCollision(
   if (pos.z < -limZ) pos.z = -limZ;
   if (pos.z > limZ) pos.z = limZ;
 
-  if (mapId === 'de_dust2') {
-    const fy = sampleDust2FloorY(pos.x, pos.z);
+  if (hasGrid(mapId)) {
+    const fy = sampleMapFloorY(mapId, pos.x, pos.z);
     if (fy !== null) {
       if (pos.y <= fy + 0.35 || pos.y < 0.5) {
         pos.y = fy;
@@ -418,7 +485,7 @@ export function resolvePlayerCollision(
 export function hasLineOfSight(
   from: Vec3,
   to: Vec3,
-  mapId: MapId = DEFAULT_MAP_ID
+  mapId: string = DEFAULT_MAP_ID
 ): boolean {
   const dx = to.x - from.x;
   const dy = to.y - from.y;

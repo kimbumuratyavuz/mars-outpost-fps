@@ -5,7 +5,7 @@ import {
   resolvePlayerCollision,
   type Waypoint,
 } from '../shared/mapData.js';
-import { isDust2Blocked, sampleDust2FloorY } from '../shared/dust2Grid.js';
+import { hasGrid, isMapBlocked, sampleMapFloorY } from '../shared/mapGrid.js';
 import {
   PLAYER_EYE_HEIGHT,
   type AnimState,
@@ -70,6 +70,8 @@ function findNearestWaypoint(waypoints: Waypoint[], x: number, z: number): numbe
 
 function bfsPath(waypoints: Waypoint[], startId: number, goalId: number): number[] {
   if (startId === goalId) return [goalId];
+  const wpById = new Map<number, Waypoint>();
+  for (const w of waypoints) wpById.set(w.id, w);
   const queue: number[] = [startId];
   const cameFrom = new Map<number, number>();
   cameFrom.set(startId, -1);
@@ -77,7 +79,7 @@ function bfsPath(waypoints: Waypoint[], startId: number, goalId: number): number
   while (queue.length > 0) {
     const curr = queue.shift()!;
     if (curr === goalId) break;
-    const wp = waypoints[curr];
+    const wp = wpById.get(curr) ?? waypoints[curr];
     if (!wp) continue;
     const nbs = [...wp.neighbors];
     for (let i = nbs.length - 1; i > 0; i--) {
@@ -134,30 +136,30 @@ function pickGoalWaypoint(
     }
   }
 
-  if (mode === 'domination') {
-    const targetZones = zones.filter((z) => z.owner !== bot.team || z.contested);
-    if (targetZones.length > 0 && Math.random() < 0.85) {
-      const chosen = targetZones[Math.floor(Math.random() * targetZones.length)];
-      const wp = waypoints.find((w) => w.zone === chosen.id);
-      if (wp) return wp.id;
-    }
-  }
-
   const aliveEnemies = enemies.filter((e) => e.alive && e.team !== bot.team);
   if (aliveEnemies.length > 0 && Math.random() < 0.65) {
     const target = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
     return findNearestWaypoint(waypoints, target.pos.x, target.pos.z);
   }
 
-  const tacticalIds = [4, 5, 6, 7, 8, 9, 10, 11, 12];
-  return tacticalIds[Math.floor(Math.random() * tacticalIds.length)];
+  const midPool = waypoints.filter((w) => w.id >= 4 && w.id <= 12);
+  const pool = midPool.length > 0 ? midPool : waypoints;
+  return pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)].id : 0;
 }
 
-function canBotStepTo(fromX: number, fromZ: number, x: number, z: number, curY: number): number | null {
+function canBotStepTo(
+  mapId: string,
+  fromX: number,
+  fromZ: number,
+  x: number,
+  z: number,
+  curY: number
+): number | null {
+  if (!hasGrid(mapId)) return curY;
   const midX = (fromX + x) * 0.5;
   const midZ = (fromZ + z) * 0.5;
-  if (isDust2Blocked(midX, midZ) || isDust2Blocked(x, z)) return null;
-  const fy = sampleDust2FloorY(x, z);
+  if (isMapBlocked(mapId, midX, midZ) || isMapBlocked(mapId, x, z)) return null;
+  const fy = sampleMapFloorY(mapId, x, z);
   if (fy === null) return null;
   if (fy > curY + 1.1) return null;
   return fy;
@@ -309,7 +311,7 @@ export function stepBotAI(
     if (mLen > 0.01) {
       const snx = bot.pos.x + (mx / mLen) * moveSpeed * 0.75 * dt;
       const snz = bot.pos.z + (mz / mLen) * moveSpeed * 0.75 * dt;
-      const sfy = canBotStepTo(bot.pos.x, bot.pos.z, snx, snz, bot.pos.y);
+      const sfy = canBotStepTo(mapId, bot.pos.x, bot.pos.z, snx, snz, bot.pos.y);
       if (sfy !== null) {
         bot.pos.x = snx;
         bot.pos.z = snz;
@@ -379,7 +381,7 @@ export function stepBotAI(
         bot.yaw += dYaw * Math.min(1, dt * 8.0);
         const nx = bot.pos.x + dir2x * moveSpeed * dt;
         const nz = bot.pos.z + dir2z * moveSpeed * dt;
-        const fy = canBotStepTo(bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
+        const fy = canBotStepTo(mapId, bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
         if (fy !== null) {
           bot.pos.x = nx;
           bot.pos.z = nz;
@@ -411,21 +413,6 @@ export function stepBotAI(
     bot.nextDecisionAt = now + (mode === 'bomb' && bomb?.status === 'planted' ? 2800 : 7000 + Math.random() * 5000);
   }
 
-  if (mode === 'domination') {
-    for (let i = 0; i < map.captureZones.length; i++) {
-      const def = map.captureZones[i];
-      const st = zones[i];
-      const dx = bot.pos.x - def.position.x;
-      const dz = bot.pos.z - def.position.z;
-      if (dx * dx + dz * dz < (def.radius - 1) ** 2 && st.owner !== bot.team) {
-        bot.yaw += dt * 1.1;
-        bot.pitch = 0;
-        bot.animState = bot.reloadUntil > now ? 'reload' : 'idle';
-        return;
-      }
-    }
-  }
-
   if (bot.path.length > 0) {
     let st = botStuckState.get(bot.id);
     if (!st) {
@@ -442,7 +429,7 @@ export function stepBotAI(
           const ang = (a * Math.PI * 2) / 12 + Math.random() * 0.15;
           const cx = Math.cos(ang);
           const cz = Math.sin(ang);
-          if (canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + cx * 1.25, bot.pos.z + cz * 1.25, bot.pos.y) !== null) {
+          if (canBotStepTo(mapId, bot.pos.x, bot.pos.z, bot.pos.x + cx * 1.25, bot.pos.z + cz * 1.25, bot.pos.y) !== null) {
             bestX = cx;
             bestZ = cz;
             break;
@@ -461,7 +448,7 @@ export function stepBotAI(
     if (now < st.unstuckUntil) {
       const ux = bot.pos.x + st.dirX * moveSpeed * dt;
       const uz = bot.pos.z + st.dirZ * moveSpeed * dt;
-      const uy = canBotStepTo(bot.pos.x, bot.pos.z, ux, uz, bot.pos.y);
+      const uy = canBotStepTo(mapId, bot.pos.x, bot.pos.z, ux, uz, bot.pos.y);
       if (uy !== null) {
         bot.pos.x = ux;
         bot.pos.z = uz;
@@ -470,7 +457,7 @@ export function stepBotAI(
       resolvePlayerCollision(bot.pos, false, undefined, mapId);
       moved = true;
     } else {
-      const wp = waypoints[bot.path[0]];
+      const wp = waypoints.find((w) => w.id === bot.path[0]) ?? waypoints[bot.path[0]];
       if (!wp) {
         bot.path.shift();
       } else {
@@ -496,8 +483,8 @@ export function stepBotAI(
           const lz = dirX * Math.sin(ang34) + dirZ * Math.cos(ang34);
           const rx = dirX * Math.cos(-ang34) - dirZ * Math.sin(-ang34);
           const rz = dirX * Math.sin(-ang34) + dirZ * Math.cos(-ang34);
-          const leftBlocked = canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + lx * 0.9, bot.pos.z + lz * 0.9, bot.pos.y) === null;
-          const rightBlocked = canBotStepTo(bot.pos.x, bot.pos.z, bot.pos.x + rx * 0.9, bot.pos.z + rz * 0.9, bot.pos.y) === null;
+          const leftBlocked = canBotStepTo(mapId, bot.pos.x, bot.pos.z, bot.pos.x + lx * 0.9, bot.pos.z + lz * 0.9, bot.pos.y) === null;
+          const rightBlocked = canBotStepTo(mapId, bot.pos.x, bot.pos.z, bot.pos.x + rx * 0.9, bot.pos.z + rz * 0.9, bot.pos.y) === null;
 
           let moveX = dirX;
           let moveZ = dirZ;
@@ -511,7 +498,7 @@ export function stepBotAI(
 
           const nx = bot.pos.x + moveX * moveSpeed * dt;
           const nz = bot.pos.z + moveZ * moveSpeed * dt;
-          const directY = canBotStepTo(bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
+          const directY = canBotStepTo(mapId, bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
           if (directY !== null) {
             bot.pos.x = nx;
             bot.pos.z = nz;
@@ -521,8 +508,8 @@ export function stepBotAI(
             const pz1 = bot.pos.z + dirX * moveSpeed * dt;
             const px2 = bot.pos.x + dirZ * moveSpeed * dt;
             const pz2 = bot.pos.z + (-dirX) * moveSpeed * dt;
-            const y1 = canBotStepTo(bot.pos.x, bot.pos.z, px1, pz1, bot.pos.y);
-            const y2 = canBotStepTo(bot.pos.x, bot.pos.z, px2, pz2, bot.pos.y);
+            const y1 = canBotStepTo(mapId, bot.pos.x, bot.pos.z, px1, pz1, bot.pos.y);
+            const y2 = canBotStepTo(mapId, bot.pos.x, bot.pos.z, px2, pz2, bot.pos.y);
             if (y1 !== null) {
               bot.pos.x = px1;
               bot.pos.z = pz1;

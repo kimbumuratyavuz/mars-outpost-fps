@@ -12,6 +12,7 @@ import type {
   RoomSettings,
   TeamId,
 } from '../shared/types.js';
+import '../shared/maps/index.js';
 import { RoomManager } from './RoomManager.js';
 
 const __filename = fileURLToPath(import.meta.url);

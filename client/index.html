@@ -62,17 +62,18 @@
               <input id="create-room-name" type="text" maxlength="32" placeholder="Örn: Mars Karargahı 5v5" />
             </div>
             <div class="form-row">
-              <label for="create-map">Harita</label>
+              <label for="create-map">Harita (4 Taktik Arena)</label>
               <select id="create-map">
-                <option value="de_dust2">Dust 2 — Klasik CS Haritası</option>
+                <option value="de_dust2">Dust 2 (Modern) — Klasik CS2 Haritası</option>
               </select>
+              <div id="create-map-cards" class="map-card-grid"></div>
             </div>
             <div class="form-row two-col">
               <div>
                 <label for="create-mode">Oyun Modu</label>
                 <select id="create-mode">
-                  <option value="tdm">Team Deathmatch (TDM)</option>
-                  <option value="rounds">Tur Tabanlı (CS/Valorant)</option>
+                  <option value="bomb" selected>Bomba İmha (C4)</option>
+                  <option value="rounds">Ölüm Kalım (Turlu)</option>
                 </select>
               </div>
               <div>
@@ -120,8 +121,8 @@
       <div class="lobby-shell glass">
         <header class="lobby-header">
           <div class="lobby-title-wrap">
-            <span id="lobby-mode-pill" class="mode-pill">TDM</span>
-            <span id="lobby-map-pill" class="mode-pill" style="background: rgba(23,230,178,0.16); color: #17e6b2; border: 1px solid #17e6b2;">MARS OUTPOST</span>
+            <span id="lobby-mode-pill" class="mode-pill">BOMBA İMHA</span>
+            <span id="lobby-map-pill" class="mode-pill" style="background: rgba(23,230,178,0.16); color: #17e6b2; border: 1px solid #17e6b2;">DUST 2</span>
             <h2 id="lobby-room-name">Mars Odası</h2>
           </div>
           <div class="room-id-bar">
@@ -157,14 +158,21 @@
               <div class="form-row">
                 <label for="lobby-map-select">Harita</label>
                 <select id="lobby-map-select" class="host-control">
-                  <option value="de_dust2">Dust 2 (Klasik CS Haritası)</option>
+                  <option value="de_dust2">Dust 2 (Modern)</option>
                 </select>
+                <div id="lobby-map-preview" class="lobby-map-preview">
+                  <img id="lobby-map-img" class="lobby-map-thumb" src="/assets/maps/de_dust2_minimap.png" alt="Harita Önizleme" />
+                  <div class="lobby-map-info">
+                    <strong id="lobby-map-name">DUST 2 (MODERN)</strong>
+                    <span id="lobby-map-tag">KLASİK CS2 · MODERN 5v5</span>
+                  </div>
+                </div>
               </div>
               <div class="form-row">
                 <label for="lobby-mode-select">Oyun Modu</label>
                 <select id="lobby-mode-select" class="host-control">
-                  <option value="tdm">Team Deathmatch (TDM)</option>
-                  <option value="rounds">Tur Tabanlı (Elimination)</option>
+                  <option value="bomb" selected>Bomba İmha (C4)</option>
+                  <option value="rounds">Ölüm Kalım (Turlu)</option>
                 </select>
               </div>
               <div class="form-row two-col">
@@ -244,8 +252,8 @@
           <strong id="hud-alpha-score">0</strong>
         </div>
         <div class="timer-pill">
-          <div id="hud-mode-badge" class="hud-mode-sub">TDM</div>
-          <strong id="hud-timer">07:00</strong>
+          <div id="hud-mode-badge" class="hud-mode-sub">BOMBA İMHA</div>
+          <strong id="hud-timer">01:45</strong>
         </div>
         <div class="score-pill omega">
           <strong id="hud-omega-score">0</strong>
@@ -292,31 +300,53 @@
       </div>
       <div id="hitmarker" class="hitmarker"></div>
 
-      <!-- Pickup Dropped Weapon Prompt ([F] / Mobile Tap) -->
-      <button id="pickup-prompt" class="pickup-prompt hidden" type="button"></button>
+      <!-- Pickup Dropped Weapon Preview Card ([F] Desktop / Above Mobile Pickup Button) -->
+      <button id="pickup-prompt" class="pickup-prompt hidden" type="button">
+        <div class="pickup-preview-wrap">
+          <img id="pickup-weapon-img" class="pickup-weapon-img hidden" alt="" />
+        </div>
+        <div class="pickup-meta">
+          <span id="pickup-key-badge" class="pickup-key">[F]</span>
+          <strong id="pickup-weapon-name">AR-A</strong>
+          <span id="pickup-weapon-ammo" class="pickup-ammo">30/30</span>
+        </div>
+      </button>
 
       <!-- Damage Vignette -->
       <div id="damage-vignette" class="damage-vignette"></div>
 
-      <!-- Bottom-Left Health -->
-      <div class="hud-bottom-left glass-hud">
-        <div class="hp-header">
-          <span>SAĞLIK</span>
-          <strong id="hud-hp-num">100</strong>
+      <!-- Bottom-Left Cardless Tactical Health Strip (Team Emblem + RED HP Bar + HP Value) -->
+      <div class="hud-bottom-left">
+        <div class="hp-meta-row">
+          <span id="hud-armor-pill" class="hud-meta-pill armor hidden">ZIRH 100</span>
+          <span id="hud-kit-pill" class="hud-meta-pill kit hidden">[KİT]</span>
+          <span id="hud-money-pill" class="hud-meta-pill money hidden">$800</span>
         </div>
-        <div class="hp-track">
-          <div id="hud-hp-bar" class="hp-fill" style="width: 100%"></div>
+        <div class="hp-strip-row">
+          <div id="hud-team-badge" class="hud-team-badge alpha" aria-label="Takım Amblemi">
+            <svg class="team-emblem-svg" viewBox="0 0 36 36" aria-hidden="true">
+              <polygon points="18,2 33,10 30,27 18,34 6,27 3,10" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="2.2" />
+              <path id="hud-team-glyph" d="M18 9 L26 25 L22 25 L20.2 21 L15.8 21 L14 25 L10 25 Z M18 14.5 L16.6 18 L19.4 18 Z" fill="#ffffff" />
+            </svg>
+          </div>
+          <div class="hp-track">
+            <div id="hud-hp-bar" class="hp-fill" style="width: 100%"></div>
+          </div>
+          <strong id="hud-hp-num" class="hp-num-val">100</strong>
         </div>
       </div>
 
-      <!-- Bottom-Right Weapon & Ammo -->
-      <div class="hud-bottom-right glass-hud">
+      <!-- Bottom-Right Cardless Weapon & Ammo Strip (Ammo on LEFT + Weapon Silhouette on RIGHT) -->
+      <div class="hud-bottom-right">
         <div class="weapon-row">
-          <span id="hud-weapon-name" class="weapon-name">AR-A Pulse</span>
           <span class="ammo-readout">
             <strong id="hud-ammo-curr">30</strong>
-            <span class="muted">/ <span id="hud-ammo-max">30</span></span>
+            <span class="ammo-reserve">/ <span id="hud-ammo-max">30</span></span>
           </span>
+          <div class="weapon-visual-stack">
+            <img id="hud-weapon-img" class="hud-weapon-img hidden" alt="" />
+            <span id="hud-weapon-name" class="weapon-name">AR-A Pulse</span>
+          </div>
         </div>
         <div id="hud-reload-wrap" class="reload-track hidden">
           <div id="hud-reload-bar" class="reload-fill"></div>
@@ -401,6 +431,7 @@
         <button id="mc-grenade" class="mc-item mc-btn mc-grenade" type="button">G</button>
         <button id="mc-swap" class="mc-item mc-btn" type="button">1/2</button>
         <button id="mc-shop" class="mc-item mc-btn mc-shop" type="button">B</button>
+        <button id="mc-pickup" class="mc-item mc-btn mc-pickup hidden" type="button">AL</button>
       </div>
 
       <!-- HUD Layout Editor Toolbar (Drag & Drop Controls) -->

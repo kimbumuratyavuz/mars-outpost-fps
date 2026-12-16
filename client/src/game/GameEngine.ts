@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_MAP_ID } from '@shared/mapData';
+import { DEFAULT_MAP_ID, getMap } from '@shared/mapData';
 import type {
   GameSnapshot,
   GrenadeExplodeBroadcast,
@@ -87,6 +87,14 @@ export class GameEngine {
       this.net.sendPickupWeapon();
     };
 
+    this.controller.onInspect = () => {
+      this.viewModel?.triggerInspect();
+    };
+
+    this.controller.onLookSway = (dx, dy) => {
+      this.viewModel?.addLookSway(dx, dy);
+    };
+
     this.controller.onPointerLockChange = (locked) => {
       this.onPointerLockChange?.(locked);
     };
@@ -118,6 +126,9 @@ export class GameEngine {
     if (this.assets) {
       this.sceneManager.buildMap(this.assets, mapId);
     }
+    if (this.active) {
+      this.sound.setMapAmbient(getMap(mapId).ambientSound ?? 'wind_warm');
+    }
   }
 
   setMatchActive(active: boolean, team: TeamId, loadout: Loadout, mapId?: MapId): void {
@@ -125,7 +136,10 @@ export class GameEngine {
     this.active = active;
     this.myTeam = team;
     this.controller.setLoadout(loadout);
-    if (!active) {
+    if (active) {
+      this.sound.setMapAmbient(getMap(this.currentMapId).ambientSound ?? 'wind_warm');
+    } else {
+      this.sound.stopMapAmbient();
       this.controller.exitPointerLock();
       this.clearRemotePlayers();
       this.effects.clearGrenades();
@@ -175,7 +189,8 @@ export class GameEngine {
         this.myTeam = p.team;
         this.controller.hp = p.hp;
         this.controller.alive = p.alive;
-        this.controller.frozen = snap.mode === 'rounds' && snap.roundPhase === 'prep';
+        this.controller.frozen =
+          (snap.mode === 'rounds' || snap.mode === 'bomb') && snap.roundPhase === 'prep';
         continue;
       }
 
@@ -248,9 +263,7 @@ export class GameEngine {
       }
     }
 
-    const showKillerCam =
-      this.lastKillerPos !== null &&
-      (this.latestSnapshot.mode !== 'rounds' || now - this.diedAt < 3400);
+    const showKillerCam = this.lastKillerPos !== null && now - this.diedAt < 3400;
 
     if (showKillerCam && this.lastKillerPos) {
       return { mode: 'killer', pos: this.lastKillerPos };
@@ -291,13 +304,18 @@ export class GameEngine {
 
       if (this.viewModel) {
         this.viewModel.setWeapon(local.weaponId);
+        this.viewModel.strafeInput = this.controller.strafeInput;
         this.viewModel.update(
           dt,
           local.isMoving,
           local.isSprinting,
           local.isAds,
           local.isReloading,
-          local.alive
+          local.alive,
+          local.crouching,
+          this.controller.grounded,
+          this.controller.velY,
+          local.reloadProgress
         );
       }
 
@@ -342,6 +360,7 @@ export class GameEngine {
 
   dispose(): void {
     cancelAnimationFrame(this.rafId);
+    this.sound.stopMapAmbient();
     this.clearRemotePlayers();
     this.controller.dispose();
     this.sceneManager.dispose();

@@ -10,7 +10,8 @@ export type ControlId =
   | 'reload'
   | 'grenade'
   | 'swap'
-  | 'shop';
+  | 'shop'
+  | 'pickup';
 
 export interface ControlPlacement {
   xPct: number; // 0..100 (% of viewport width, center anchor)
@@ -37,6 +38,7 @@ export const DEFAULT_MOBILE_LAYOUT: MobileLayoutConfig = {
     grenade: { xPct: 65, yPct: 66, scale: 0.88 },
     swap: { xPct: 54, yPct: 85, scale: 0.88 },
     shop: { xPct: 14, yPct: 44, scale: 0.88 },
+    pickup: { xPct: 50, yPct: 75, scale: 0.95 },
   },
 };
 
@@ -50,10 +52,12 @@ const CONTROL_LABELS: Record<ControlId, string> = {
   grenade: 'Bomba (G)',
   swap: 'Silah Değiş',
   shop: 'Silah Seç (B)',
+  pickup: 'Yerden Silah Al',
 };
 
 export interface TouchControlsHooks {
   onOpenShop: () => void;
+  onPickupWeapon?: () => void;
   onTogglePause: () => void;
   onToggleScoreboard: () => void;
   onEditorClosed: () => void;
@@ -116,6 +120,7 @@ export class TouchControls {
       'grenade',
       'swap',
       'shop',
+      'pickup',
     ];
     for (const id of ids) {
       const el = document.getElementById(`mc-${id}`);
@@ -157,12 +162,29 @@ export class TouchControls {
     this.refreshVisibility();
   }
 
+  private pickupNear = false;
+
+  setPickupAvailable(near: boolean): void {
+    this.pickupNear = near;
+    const el = this.controlEls.get('pickup');
+    if (el) {
+      el.classList.toggle('hidden', !this.editMode && !(this.enabled && this.matchPlaying && near));
+    }
+  }
+
+  getPickupButtonRect(): DOMRect | null {
+    const el = this.controlEls.get('pickup');
+    if (!el || el.classList.contains('hidden')) return null;
+    return el.getBoundingClientRect();
+  }
+
   private refreshVisibility(): void {
     const show = this.editMode || (this.enabled && this.matchPlaying);
     this.root.classList.toggle('hidden', !show);
     this.root.classList.toggle('editing', this.editMode);
     this.editorBar.classList.toggle('hidden', !this.editMode);
     this.lookPad.style.pointerEvents = this.editMode ? 'none' : 'auto';
+    this.setPickupAvailable(this.pickupNear);
   }
 
   private loadLayout(): MobileLayoutConfig {
@@ -498,6 +520,19 @@ export class TouchControls {
       e.preventDefault();
       e.stopPropagation();
       this.hooks.onOpenShop();
+    });
+
+    // 11. Dropped Weapon Pickup button
+    const pickupEl = this.controlEls.get('pickup');
+    pickupEl?.addEventListener('pointerdown', (e) => {
+      if (this.editMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.hooks.onPickupWeapon) {
+        this.hooks.onPickupWeapon();
+      } else {
+        this.controller.onPickupWeapon?.();
+      }
     });
 
     // Fixed utility buttons (Pause / Scoreboard)

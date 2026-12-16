@@ -1,8 +1,8 @@
 export type TeamId = 'alpha' | 'omega';
 
-export type GameMode = 'tdm' | 'domination' | 'rounds' | 'bomb';
+export type GameMode = 'rounds' | 'bomb';
 
-export type MapId = 'de_dust2';
+export type MapId = 'de_dust2' | 'de_sanliurfa' | 'de_beyoglu' | 'de_manisa';
 
 export type RoomStatus = 'lobby' | 'playing' | 'ended';
 

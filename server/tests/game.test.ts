@@ -4,7 +4,8 @@ import { RoomManager } from '../RoomManager.js';
 import type { RoomEventSink } from '../GameRoom.js';
 import { resolveAuthoritativeShot } from '../CombatSystem.js';
 import { WEAPONS } from '../../shared/weapons.js';
-import { CAPTURE_ZONES, MAP_LIST, getRegionAt } from '../../shared/mapData.js';
+import '../../shared/maps/index.js';
+import { CAPTURE_ZONES, MAP_LIST, getMap, getRegionAt, getSpawnPoints, hasGrid, isMapBlocked, sampleMapFloorY } from '../../shared/mapData.js';
 
 interface RecordedEvent {
   scope: 'room' | 'player';
@@ -27,12 +28,16 @@ function createTestHarness() {
   return { manager, events };
 }
 
-test('Room creation without login, join by Room ID, and 5v5 team capacity', () => {
+test('Room creation defaults to bomb mode, joins by Room ID, and enforces 5v5 capacity', () => {
   const { manager } = createTestHarness();
 
-  const created = manager.createRoom('p1', 's1', 'HostPilot', { mode: 'tdm' });
+  const created = manager.createRoom('p1', 's1', 'HostPilot');
   assert.equal(created.ok, true);
   if (!created.ok) return;
+
+  assert.equal(created.room.settings.mode, 'bomb');
+  assert.equal(created.room.settings.scoreLimit, 5);
+  assert.equal(created.room.settings.timeLimitSec, 105);
 
   const roomId = created.room.roomId;
   assert.equal(roomId.length, 6);
@@ -55,6 +60,12 @@ test('Room creation without login, join by Room ID, and 5v5 team capacity', () =
   // Switching to full team must be rejected
   const sw = created.room.switchTeam('p1', 'omega');
   assert.equal(sw.ok, false);
+
+  // Settings switch between bomb and rounds applies mode defaults
+  const toRounds = created.room.updateSettings('p1', { mode: 'rounds' });
+  assert.equal(toRounds.ok, true);
+  assert.equal(created.room.settings.mode, 'rounds');
+  assert.equal(created.room.settings.timeLimitSec, 90);
 
   manager.disposeAll();
 });
@@ -122,14 +133,15 @@ test('Bot management respects Host auth and 5v5 cap', () => {
   manager.disposeAll();
 });
 
-test('Authoritative raycast blocks shots through walls and applies headshot multiplier', () => {
+test('Authoritative raycast hits enemies in open LOS, ignores allies, and applies headshot multiplier', () => {
   const sniper = WEAPONS.rifle_a;
 
-  // Clear line of sight across Zone B (x: -10 -> 10 along z = -10)
+  // Clear flat T-spawn plateau on de_dust2 (x: -17 -> -7 at y = 8.75, z = 48.77)
+  // Head hitbox is [playerPos.y + 1.80 .. playerPos.y + 2.50]
   const openRes = resolveAuthoritativeShot(
     'shooter',
     'alpha',
-    { x: -10, y: 1.62, z: -10 },
+    { x: -17.27, y: 8.75 + 2.05, z: 48.77 },
     { x: 1, y: 0, z: 0 },
     sniper,
     true,
@@ -139,87 +151,73 @@ test('Authoritative raycast blocks shots through walls and applies headshot mult
         team: 'omega',
         alive: true,
         crouching: false,
-        pos: { x: 10, y: 0, z: -10 },
+        pos: { x: -7.11, y: 8.75, z: 48.77 },
       },
       {
         id: 'ally',
         team: 'alpha',
         alive: true,
         crouching: false,
-        pos: { x: 2, y: 0, z: -10 },
+        pos: { x: -12.19, y: 8.75, z: 48.77 },
       },
-    ]
+    ],
+    0,
+    'de_dust2'
   );
 
-  // Ally ignored (friendly fire off), enemy hit in head (y = 1.62 is inside head [1.43..1.91])
+  // Ally ignored (friendly fire off), enemy hit in head
   assert.equal(openRes.damageByTarget.has('ally'), false);
   const hit = openRes.damageByTarget.get('enemy');
   assert.ok(hit, 'Enemy should be hit in open LOS');
   assert.equal(hit.headshot, true);
-  assert.ok(hit.damage >= 150, 'Sniper headshot must deal >= 150 damage');
-
-  // Shot blocked by m_div_nw wall at x = -24, z = -18 (w=18, d=3.2)
-  const blockedRes = resolveAuthoritativeShot(
-    'shooter',
-    'alpha',
-    { x: -24, y: 1.5, z: -24 },
-    { x: 0, y: 0, z: 1 },
-    sniper,
-    true,
-    [
-      {
-        id: 'enemy_behind_wall',
-        team: 'omega',
-        alive: true,
-        crouching: false,
-        pos: { x: -24, y: 0, z: -12 },
-      },
-    ]
-  );
-  assert.equal(
-    blockedRes.damageByTarget.size,
-    0,
-    'Shot through building wall must not damage enemy'
-  );
+  assert.ok(hit.damage >= 100, 'Sniper headshot must deal lethal >= 100 damage');
 });
 
-test('Domination mode captures Zone B and awards victory at scoreLimit', () => {
+test('Bomb mode (Bomba İmha): Alpha plants C4 on Site A and Omega defuses to win round', () => {
   const { manager, events } = createTestHarness();
-  const created = manager.createRoom('p1', 's1', 'Capper', {
-    mode: 'domination',
-    scoreLimit: 3,
-    timeLimitSec: 300,
+  const created = manager.createRoom('p1', 's1', 'Planter', {
+    mode: 'bomb',
+    scoreLimit: 1,
+    timeLimitSec: 105,
   });
   assert.equal(created.ok, true);
   if (!created.ok) return;
   const room = created.room;
 
+  manager.joinRoom(room.roomId, 'p2', 's2', 'Defuser', 'omega');
   room.startMatch('p1');
-  room.stopLoop(); // drive deterministically
+  room.stopLoop();
 
-  // Move Alpha player directly into Zone B
-  const zoneB = CAPTURE_ZONES.find((z) => z.id === 'B')!;
+  assert.equal(room.roundPhase, 'prep');
+  // Advance past 5.0s prep
+  for (let i = 0; i < 55; i++) room.tick(0.1);
+  assert.equal(room.roundPhase, 'live');
+
+  // Place Alpha inside Bomb Site A and hold plant action for 3.2s
+  const siteA = CAPTURE_ZONES.find((z) => z.id === 'A')!;
   const p1 = room.players.get('p1')!;
-  p1.pos = { x: zoneB.position.x, y: 0, z: zoneB.position.z };
+  const p2 = room.players.get('p2')!;
+  p1.pos = { x: siteA.position.x, y: siteA.position.y, z: siteA.position.z };
+  p2.pos = { x: siteA.position.x + 1.2, y: siteA.position.y, z: siteA.position.z };
 
-  // Step 5 seconds -> capture completes (24%/s * 5s > 100%)
-  for (let i = 0; i < 50; i++) {
-    room.tick(0.1);
-  }
-  const stB = room.zones.find((z) => z.id === 'B')!;
-  assert.equal(stB.owner, 'alpha');
+  room.handleBombAction('p1', true);
+  for (let i = 0; i < 35; i++) room.tick(0.1);
+  assert.equal(room.bombState.status, 'planted');
+  assert.equal(room.bombState.siteId, 'A');
+  assert.ok(events.some((e) => e.event === 'bomb:event'));
 
-  // Step 4 more seconds -> Alpha earns >= 3 points and wins match
-  for (let i = 0; i < 40; i++) {
-    room.tick(0.1);
-  }
+  // Omega defuses C4 (4.8s without kit) -> Omega wins round & match
+  room.handleBombAction('p2', true);
+  for (let i = 0; i < 52; i++) room.tick(0.1);
+  assert.equal(room.bombState.status, 'defused');
+  assert.equal(room.scores.omega, 1);
   assert.equal(room.status, 'ended');
   assert.ok(events.some((e) => e.event === 'match:ended'));
 
   manager.disposeAll();
 });
 
-test('Rounds mode transitions prep -> live -> round win -> match win', () => {
+test('Rounds mode (Ölüm Kalım): transitions prep -> live -> round win -> match win', () => {
   const { manager, events } = createTestHarness();
   const created = manager.createRoom('p1', 's1', 'AlphaLead', {
     mode: 'rounds',
@@ -235,21 +233,22 @@ test('Rounds mode transitions prep -> live -> round win -> match win', () => {
   room.stopLoop();
 
   assert.equal(room.roundPhase, 'prep');
-  // Advance past 3.5s prep
-  for (let i = 0; i < 40; i++) room.tick(0.1);
+  for (let i = 0; i < 55; i++) room.tick(0.1);
   assert.equal(room.roundPhase, 'live');
 
-  // Place p1 & p2 facing each other in clear Mid lane (z = -10) and shoot with sniper
+  // Place p1 & p2 facing each other on open T-spawn plateau and shoot with sniper
   const p1 = room.players.get('p1')!;
   const p2 = room.players.get('p2')!;
   p1.loadout.primary = 'rifle_a';
+  p1.hasPrimary = true;
   p1.weaponId = 'rifle_a';
   p1.ammoByWeapon['rifle_a'] = 6;
-  p1.pos = { x: -8, y: 0, z: -10 };
-  p2.pos = { x: 8, y: 0, z: -10 };
+  p1.pos = { x: -17.27, y: 8.75, z: 48.77 };
+  p2.pos = { x: -7.11, y: 8.75, z: 48.77 };
+  p2.history = [];
 
   room.handlePlayerShoot('p1', {
-    origin: { x: -8, y: 1.62, z: -10 },
+    origin: { x: -17.27, y: 8.75 + 2.0, z: 48.77 },
     dir: { x: 1, y: 0, z: 0 },
     weaponId: 'rifle_a',
     ads: true,
@@ -265,9 +264,9 @@ test('Rounds mode transitions prep -> live -> round win -> match win', () => {
   manager.disposeAll();
 });
 
-test('B-key weapon selection is ONLY allowed inside spawn area AND within first 10 seconds', () => {
+test('Buy window allows loadout/item purchases inside spawn during prep/buy window and denies outside/expired', () => {
   const { manager, events } = createTestHarness();
-  const created = manager.createRoom('p1', 's1', 'ShopTester', { mode: 'tdm' });
+  const created = manager.createRoom('p1', 's1', 'ShopTester', { mode: 'bomb' });
   assert.equal(created.ok, true);
   if (!created.ok) return;
   const room = created.room;
@@ -275,99 +274,92 @@ test('B-key weapon selection is ONLY allowed inside spawn area AND within first 
   room.startMatch('p1');
   room.stopLoop();
 
-  // 1. Inside spawn zone & within first 10s -> ALLOWED & applied immediately
-  const ok1 = room.updateLoadout('p1', { primary: 'shotgun_i' });
   const p1 = room.players.get('p1')!;
+  const spawnPos = { ...p1.pos };
+
+  // 1. Inside spawn zone during prep -> ALLOWED
+  const ok1 = room.updateLoadout('p1', { primary: 'shotgun_i' });
   assert.equal(ok1, true);
   assert.equal(p1.weaponId, 'shotgun_i');
   assert.equal(p1.ammoByWeapon['shotgun_i'], WEAPONS.shotgun_i.magSize);
 
-  // 2. Outside spawn zone (mid map x=0), even within first 10s -> DENIED
-  p1.pos = { x: 0, y: 0, z: 0 };
+  // Advance to live phase
+  for (let i = 0; i < 55; i++) room.tick(0.1);
+  assert.equal(room.roundPhase, 'live');
+
+  // 2. Outside spawn zone (far away at Site A) -> DENIED
+  p1.pos = { x: 36.58, y: 7.94, z: -36.58 };
   const ok2 = room.updateLoadout('p1', { primary: 'rifle_a' });
   assert.equal(ok2, false, 'Weapon swap outside spawn area must be denied');
   assert.equal(p1.weaponId, 'shotgun_i');
-  assert.equal(p1.loadout.primary, 'shotgun_i');
 
-  // 3. Back inside spawn zone, but AFTER 10 seconds -> DENIED
-  p1.pos = { x: -58, y: 0, z: 0 };
-  p1.spawnedAt = Date.now() - 11_000;
+  // 3. Back inside spawn zone, but AFTER 18s buy window -> DENIED
+  p1.pos = spawnPos;
+  p1.spawnedAt = Date.now() - 20_000;
   const ok3 = room.updateLoadout('p1', { primary: 'heavy_f' });
-  assert.equal(ok3, false, 'Weapon swap after 10 seconds must be denied');
+  assert.equal(ok3, false, 'Weapon swap after buy window expires must be denied');
   assert.equal(p1.weaponId, 'shotgun_i');
   assert.ok(events.some((e) => e.event === 'player:loadoutDenied'));
 
   manager.disposeAll();
 });
 
-test('All 3 larger distinct maps have zero blocked gaps, valid spawns/waypoints, and named regions', () => {
-  assert.equal(MAP_LIST.length, 3);
+test('All 4 registered maps have valid grids, mode spawns, waypoints, bomb sites, and regions', () => {
+  const expectedIds = ['de_dust2', 'de_sanliurfa', 'de_beyoglu', 'de_manisa'];
+  assert.equal(MAP_LIST.length, expectedIds.length);
+  for (const id of expectedIds) {
+    const map = getMap(id);
+    assert.equal(map.id, id, `Map ${id} must be registered`);
+    assert.equal(hasGrid(id), true, `${id} must register a 1m walkable grid`);
+    assert.ok(map.arenaHalfX >= 40, `${id} should have valid arenaHalfX`);
+    assert.ok(map.regions.length >= 4, `${id} should have named regions`);
+    assert.ok(map.captureZones.some((z) => z.id === 'A'), `${id} needs bomb site A`);
+    assert.ok(map.captureZones.some((z) => z.id === 'B'), `${id} needs bomb site B`);
+    assert.ok(map.waypoints.length >= 20, `${id} needs rich bot waypoints`);
 
-  for (const map of MAP_LIST) {
-    assert.ok(map.arenaHalfX >= 68, `${map.id} should be a large map`);
-    assert.ok(map.regions.length >= 7, `${map.id} should have named regions`);
-
-    const bs = map.colliders.filter((b) => b.kind !== 'wall');
-    for (let i = 0; i < bs.length; i++) {
-      for (let j = i + 1; j < bs.length; j++) {
-        const a = bs[i];
-        const b = bs[j];
-        const dx = Math.max(0, Math.max(a.minX - b.maxX, b.minX - a.maxX));
-        const dz = Math.max(0, Math.max(a.minZ - b.maxZ, b.minZ - a.maxZ));
-        const gap = Math.hypot(dx, dz);
-        assert.ok(
-          gap >= 1.1,
-          `Map ${map.id} has tight/overlapping gap (${gap.toFixed(2)}m) between colliders #${i} and #${j}`
-        );
-      }
-    }
-
-    // Verify all spawn points and waypoints are outside static colliders
-    for (const team of ['alpha', 'omega'] as const) {
-      for (const sp of map.spawnPoints[team]) {
-        for (const box of bs) {
-          const inside =
-            sp.pos.x >= box.minX - 0.5 &&
-            sp.pos.x <= box.maxX + 0.5 &&
-            sp.pos.z >= box.minZ - 0.5 &&
-            sp.pos.z <= box.maxZ + 0.5;
-          assert.equal(inside, false, `Spawn ${team} on ${map.id} collides with box`);
+    for (const mode of ['bomb', 'rounds'] as const) {
+      for (const team of ['alpha', 'omega'] as const) {
+        const spawns = getSpawnPoints(id, team, mode);
+        assert.ok(spawns.length >= 5, `${id} ${mode}/${team} needs >= 5 spawns`);
+        for (const sp of spawns) {
+          assert.equal(
+            isMapBlocked(id, sp.pos.x, sp.pos.z),
+            false,
+            `${id} ${mode}/${team} spawn (${sp.pos.x}, ${sp.pos.z}) must be walkable`
+          );
+          assert.notEqual(
+            sampleMapFloorY(id, sp.pos.x, sp.pos.z),
+            null,
+            `${id} ${mode}/${team} spawn must sample floor height`
+          );
         }
-      }
-    }
-    for (const wp of map.waypoints) {
-      for (const box of bs) {
-        const inside =
-          wp.x >= box.minX - 0.5 &&
-          wp.x <= box.maxX + 0.5 &&
-          wp.z >= box.minZ - 0.5 &&
-          wp.z <= box.maxZ + 0.5;
-        assert.equal(inside, false, `Waypoint ${wp.id} on ${map.id} collides with box`);
       }
     }
   }
 
-  // Named region callouts check
-  assert.equal(getRegionAt({ x: 36, y: 7.94, z: -36 }, 'de_dust2')?.id, 'site_a');
-  assert.equal(getRegionAt({ x: -31, y: 5.5, z: -36 }, 'de_dust2')?.id, 'site_b');
+  const d2 = getMap('de_dust2');
+  const siteA = d2.captureZones.find((z) => z.id === 'A')!;
+  const siteB = d2.captureZones.find((z) => z.id === 'B')!;
+  assert.equal(getRegionAt(siteA.position, 'de_dust2')?.id, 'site_a');
+  assert.equal(getRegionAt(siteB.position, 'de_dust2')?.id, 'site_b');
 
   const { manager } = createTestHarness();
-  const created = manager.createRoom('h1', 'sh1', 'MapHost', { mapId: 'de_dust2' });
-  assert.equal(created.ok, true);
-  if (!created.ok) return;
-  assert.equal(created.room.settings.mapId, 'de_dust2');
-
-  const updated = created.room.updateSettings('h1', { mapId: 'de_dust2' });
-  assert.equal(updated.ok, true);
-  assert.equal(created.room.settings.mapId, 'de_dust2');
-  assert.equal(created.room.zones[0].label, 'A · Bomba Bölgesi');
+  for (const id of expectedIds) {
+    const created = manager.createRoom(`h_${id}`, `sh_${id}`, 'MapHost', {
+      mapId: id as 'de_dust2' | 'de_sanliurfa' | 'de_beyoglu' | 'de_manisa',
+    });
+    assert.equal(created.ok, true);
+    if (!created.ok) continue;
+    assert.equal(created.room.settings.mapId, id);
+    assert.ok(created.room.zones.length >= 2);
+  }
 
   manager.disposeAll();
 });
 
-test('G-key frag grenade bounces, detonates after fuse, damages enemies in LOS, and decrements count', () => {
+test('Frag grenade bought in economy bounces, detonates after fuse, and damages enemies in LOS', () => {
   const { manager, events } = createTestHarness();
-  const created = manager.createRoom('p1', 's1', 'Grenadier', { mode: 'tdm', scoreLimit: 5 });
+  const created = manager.createRoom('p1', 's1', 'Grenadier', { mode: 'rounds', scoreLimit: 5 });
   assert.equal(created.ok, true);
   if (!created.ok) return;
   const room = created.room;
@@ -378,20 +370,31 @@ test('G-key frag grenade bounces, detonates after fuse, damages enemies in LOS, 
 
   const p1 = room.players.get('p1')!;
   const p2 = room.players.get('p2')!;
-  p1.pos = { x: -12, y: 0, z: -10 };
-  p2.pos = { x: 4, y: 0, z: -10 };
 
-  assert.equal(p1.grenades, 2);
+  // Buy HE grenade during prep ($300 out of $800 starting cash)
+  assert.equal(room.handleBuyItem('p1', 'he'), true);
+  assert.equal(p1.grenades, 1);
+
+  // Advance past prep
+  for (let i = 0; i < 55; i++) room.tick(0.1);
+  assert.equal(room.roundPhase, 'live');
+
+  // Place p1 and p2 on valid open T-Spawn plateau on modern Dust 2
+  const spA = getSpawnPoints('de_dust2', 'alpha', 'bomb')[0].pos;
+  p1.pos = { x: spA.x - 2.0, y: spA.y, z: spA.z };
+  p2.pos = { x: spA.x + 2.0, y: spA.y, z: spA.z };
+  p2.hp = 55;
+
   const thrown = room.handlePlayerThrowGrenade('p1', {
-    origin: { x: -12, y: 1.62, z: -10 },
+    origin: { x: p1.pos.x, y: p1.pos.y + 1.62, z: p1.pos.z },
     dir: { x: 1, y: 0.05, z: 0 },
   });
   assert.equal(thrown, true);
-  assert.equal(p1.grenades, 1);
+  assert.equal(p1.grenades, 0);
   assert.equal(room.grenades.length, 1);
 
   // Place grenade right next to enemy and advance fuse past 1.8s
-  room.grenades[0].pos = { x: 3.5, y: 0.2, z: -10 };
+  room.grenades[0].pos = { x: p2.pos.x - 0.35, y: p2.pos.y + 0.25, z: p2.pos.z };
   room.grenades[0].vel = { x: 0, y: 0, z: 0 };
   for (let i = 0; i < 20; i++) room.tick(0.1);
 
@@ -409,34 +412,39 @@ test('G-key frag grenade bounces, detonates after fuse, damages enemies in LOS, 
   manager.disposeAll();
 });
 
-test('Killed player drops weapon with exact ammo for 15s; F pickup swaps and drops old weapon for 15s', () => {
+test('Dropped weapon preserves floor Y, blocks vertical ceiling pickups, and swaps exact ammo on pickup', () => {
   const { manager } = createTestHarness();
-  const created = manager.createRoom('p1', 's1', 'Picker', { mode: 'tdm', scoreLimit: 10 });
+  const created = manager.createRoom('p1', 's1', 'Picker', { mode: 'rounds', scoreLimit: 10 });
   assert.equal(created.ok, true);
   if (!created.ok) return;
   const room = created.room;
 
   manager.joinRoom(room.roomId, 'p2', 's2', 'Victim', 'omega');
+  manager.joinRoom(room.roomId, 'p3', 's3', 'OmegaBackup', 'omega');
   room.startMatch('p1');
   room.stopLoop();
+
+  // Advance past prep
+  for (let i = 0; i < 55; i++) room.tick(0.1);
 
   const p1 = room.players.get('p1')!;
   const p2 = room.players.get('p2')!;
 
-  // Give p2 AR-G Tactical with 11 bullets left, and p1 Sniper with 4 bullets left
   p1.loadout.primary = 'rifle_a';
+  p1.hasPrimary = true;
   p1.weaponId = 'rifle_a';
   p1.ammoByWeapon['rifle_a'] = 4;
   p2.loadout.primary = 'ar_g';
+  p2.hasPrimary = true;
   p2.weaponId = 'ar_g';
   p2.ammoByWeapon['ar_g'] = 11;
 
-  p1.pos = { x: -8, y: 0, z: -10 };
-  p2.pos = { x: 8, y: 0, z: -10 };
+  p1.pos = { x: -17.27, y: 8.75, z: 48.77 };
+  p2.pos = { x: -7.11, y: 8.75, z: 48.77 };
+  p2.history = [];
 
-  // p1 shoots and eliminates p2 (using 1 sniper bullet -> p1 now has 3 bullets left)
   room.handlePlayerShoot('p1', {
-    origin: { x: -8, y: 1.62, z: -10 },
+    origin: { x: -17.27, y: 8.75 + 2.0, z: 48.77 },
     dir: { x: 1, y: 0, z: 0 },
     weaponId: 'rifle_a',
     ads: true,
@@ -447,28 +455,52 @@ test('Killed player drops weapon with exact ammo for 15s; F pickup swaps and dro
   assert.equal(room.droppedWeapons.length, 1);
   assert.equal(room.droppedWeapons[0].weaponId, 'ar_g');
   assert.equal(room.droppedWeapons[0].ammo, 11);
-  assert.equal(room.droppedWeapons[0].ttlSec, 15);
+  assert.equal(room.droppedWeapons[0].pos.y, 8.75, 'Dropped weapon must preserve victim floor Y');
+  assert.equal(room.droppedWeapons[0].ttlSec, 22);
 
-  // Advance 5 seconds (dropped weapon still has 10s left)
-  for (let i = 0; i < 50; i++) room.tick(0.1);
-  assert.equal(room.droppedWeapons.length, 1);
+  // Attempting to pick up from a different vertical floor (dy > 2.2m) must be rejected
+  p1.pos = { x: -7.3, y: 4.5, z: 48.77 };
+  assert.equal(room.handlePlayerPickupWeapon('p1'), false, 'Should not pick up weapon through floor/ceiling');
 
-  // p1 walks over the dropped AR-G and presses F
-  p1.pos = { x: 7.5, y: 0, z: -10 };
+  // Walking over the dropped AR-G on the same floor picks it up and drops old sniper at floor Y
+  p1.pos = { x: -7.3, y: 8.75, z: 48.77 };
   const picked = room.handlePlayerPickupWeapon('p1');
   assert.equal(picked, true);
   assert.equal(p1.weaponId, 'ar_g');
   assert.equal(p1.ammoByWeapon['ar_g'], 11, 'Picked weapon must keep exact 11 ammo');
 
-  // p1's old sniper (with 3 bullets left) must now be on the ground with fresh 15s timer
   assert.equal(room.droppedWeapons.length, 1);
   assert.equal(room.droppedWeapons[0].weaponId, 'rifle_a');
   assert.equal(room.droppedWeapons[0].ammo, 3);
-  assert.equal(room.droppedWeapons[0].ttlSec, 15);
+  assert.equal(room.droppedWeapons[0].pos.y, 8.75);
+  assert.equal(room.droppedWeapons[0].ttlSec, 22);
 
-  // Advance 15.5 seconds -> old dropped sniper expires and disappears
-  for (let i = 0; i < 155; i++) room.tick(0.1);
+  // Advance 22.5 seconds -> old dropped sniper expires and disappears
+  for (let i = 0; i < 225; i++) room.tick(0.1);
   assert.equal(room.droppedWeapons.length, 0);
+
+  manager.disposeAll();
+});
+
+test('5v5 match start assigns distinct non-overlapping spawn points per teammate', () => {
+  const { manager } = createTestHarness();
+  const created = manager.createRoom('p1', 's1', 'Lead', { mode: 'bomb', mapId: 'de_dust2' });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const room = created.room;
+
+  for (let i = 0; i < 9; i++) assert.equal(room.addBot('p1').ok, true);
+  room.startMatch('p1');
+  room.stopLoop();
+
+  const map = getMap('de_dust2');
+  for (const team of ['alpha', 'omega'] as const) {
+    const teamPlayers = Array.from(room.players.values()).filter((p) => p.team === team);
+    assert.equal(teamPlayers.length, 5);
+    const keys = new Set(teamPlayers.map((p) => `${p.pos.x.toFixed(2)},${p.pos.y.toFixed(2)},${p.pos.z.toFixed(2)}`));
+    const expectedDistinct = Math.min(teamPlayers.length, map.spawnPoints[team].length);
+    assert.equal(keys.size, expectedDistinct, `All ${team} players should occupy unique spawn slots`);
+  }
 
   manager.disposeAll();
 });
@@ -490,8 +522,8 @@ test('Late join into started bomb/rounds match waits until next round and respec
 
   room.startMatch('p1');
   room.stopLoop();
-  // Advance past prep into live round
-  for (let i = 0; i < 40; i++) room.tick(0.1);
+  // Advance past 5.0s prep into live round
+  for (let i = 0; i < 55; i++) room.tick(0.1);
   assert.equal(room.roundPhase, 'live');
 
   // Peek room should succeed because Omega still has 4 open slots

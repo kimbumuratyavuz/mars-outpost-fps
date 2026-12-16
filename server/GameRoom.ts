@@ -5,8 +5,9 @@ import {
   isNearTeamSpawn,
   isValidMapId,
   resolvePlayerCollision,
+  type MapDefinition,
 } from '../shared/mapData.js';
-import { isDust2Blocked, sampleDust2FloorY } from '../shared/dust2Grid.js';
+import { hasGrid, isMapBlocked, sampleMapFloorY } from '../shared/mapGrid.js';
 import {
   MAX_PLAYERS_PER_TEAM,
   PLAYER_CROUCH_EYE_HEIGHT,
@@ -208,11 +209,24 @@ const BOT_NAMES = [
 const BOT_PRIMARY_POOL: WeaponId[] = ['ar_a', 'ar_g', 'uzi_c', 'shotgun_i', 'heavy_f'];
 
 const MODE_DEFAULTS: Record<GameMode, { scoreLimit: number; timeLimitSec: number }> = {
-  tdm: { scoreLimit: 35, timeLimitSec: 420 },
-  domination: { scoreLimit: 150, timeLimitSec: 480 },
   rounds: { scoreLimit: 5, timeLimitSec: 90 },
   bomb: { scoreLimit: 5, timeLimitSec: 105 },
 };
+
+function normalizeGameMode(raw?: string): GameMode {
+  if (raw === 'bomb') return 'bomb';
+  if (raw === 'rounds' || raw === 'tdm' || raw === 'domination') return 'rounds';
+  return 'bomb';
+}
+
+function shuffleCopy<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
 
 export class GameRoom {
   readonly roomId: string;
@@ -223,7 +237,7 @@ export class GameRoom {
   scores: Record<TeamId, number> = { alpha: 0, omega: 0 };
   lossStreak: Record<TeamId, number> = { alpha: 0, omega: 0 };
   private bombPlantedThisRound = false;
-  timeRemainingSec = 420;
+  timeRemainingSec = 105;
   roundNumber = 0;
   roundPhase: RoundPhase = 'live';
   roundTimerSec = 0;
@@ -233,7 +247,6 @@ export class GameRoom {
   private kickedSessions = new Map<string, number>();
   private tickHandle: ReturnType<typeof setInterval> | null = null;
   private lastTickAt = Date.now();
-  private domScoreAccum = 0;
   private botCounter = 0;
   private killCounter = 0;
   private grenadeCounter = 0;
@@ -282,7 +295,7 @@ export class GameRoom {
     this.roomId = roomId;
     this.hostId = hostId;
     this.sink = sink;
-    const mode: GameMode = settings.mode ?? 'tdm';
+    const mode: GameMode = normalizeGameMode(settings.mode as string | undefined);
     const def = MODE_DEFAULTS[mode];
     const mapId = settings.mapId && isValidMapId(settings.mapId) ? settings.mapId : DEFAULT_MAP_ID;
     this.settings = {
@@ -346,8 +359,17 @@ export class GameRoom {
     };
   }
 
+  private getModeSpawns(team: TeamId): { pos: Vec3; yaw: number }[] {
+    const map = getMap(this.settings.mapId) as MapDefinition & {
+      spawnPointsByMode?: Partial<Record<GameMode, Record<TeamId, { pos: Vec3; yaw: number }[]>>>;
+    };
+    const modeSpawns = map.spawnPointsByMode?.[this.settings.mode]?.[team];
+    if (modeSpawns && modeSpawns.length > 0) return modeSpawns;
+    return map.spawnPoints[team];
+  }
+
   private pickSpawn(team: TeamId, indexHint?: number): { pos: Vec3; yaw: number } {
-    const spawns = getMap(this.settings.mapId).spawnPoints[team];
+    const spawns = this.getModeSpawns(team);
     if (indexHint !== undefined) {
       const s = spawns[indexHint % spawns.length];
       return { pos: { ...s.pos }, yaw: s.yaw };
@@ -709,7 +731,7 @@ export class GameRoom {
     }
 
     const modeChanged = patch.mode && patch.mode !== this.settings.mode;
-    if (patch.mode && (patch.mode === 'tdm' || patch.mode === 'rounds' || patch.mode === 'bomb')) {
+    if (patch.mode && (patch.mode === 'rounds' || patch.mode === 'bomb')) {
       this.settings.mode = patch.mode;
       if (modeChanged && patch.scoreLimit === undefined && patch.timeLimitSec === undefined) {
         const def = MODE_DEFAULTS[patch.mode];
@@ -745,7 +767,7 @@ export class GameRoom {
     if (!p.alive) {
       return { canBuy: false, timeLeftSec: 0 };
     }
-    const inSpawnZone = isNearTeamSpawn(p.pos, p.team, this.settings.mapId, BUY_ZONE_RADIUS);
+    const inSpawnZone = isNearTeamSpawn(p.pos, p.team, this.settings.mapId, BUY_ZONE_RADIUS, this.settings.mode);
     if (!inSpawnZone) {
       return { canBuy: false, timeLeftSec: 0 };
     }
@@ -1082,7 +1104,16 @@ export class GameRoom {
     const dropAmmo = p.ammoByWeapon[wid] ?? def.magSize;
     const fwdX = -Math.sin(p.yaw);
     const fwdZ = -Math.cos(p.yaw);
-    this.spawnDroppedWeapon(wid, dropAmmo, { x: p.pos.x + fwdX * 0.95, y: p.pos.y, z: p.pos.z + fwdZ * 0.95 }, p.yaw);
+    const dropX = p.pos.x + fwdX * 0.95;
+    const dropZ = p.pos.z + fwdZ * 0.95;
+    let dropY = p.pos.y;
+    if (hasGrid(this.settings.mapId)) {
+      const sampled = sampleMapFloorY(this.settings.mapId, dropX, dropZ);
+      if (sampled !== null && Math.abs(sampled - p.pos.y) <= 2.2) {
+        dropY = sampled;
+      }
+    }
+    this.spawnDroppedWeapon(wid, dropAmmo, { x: dropX, y: dropY, z: dropZ }, p.yaw);
 
     if (def.slot === 'primary') {
       if (p.boughtThisRound.primary?.item === wid) delete p.boughtThisRound.primary;
@@ -1113,7 +1144,6 @@ export class GameRoom {
     this.bombPlantedThisRound = false;
     this.timeRemainingSec = this.settings.timeLimitSec;
     this.roundNumber = 1;
-    this.domScoreAccum = 0;
     this.grenades = [];
     this.smokeClouds = [];
     this.droppedWeapons = [];
@@ -1214,13 +1244,20 @@ export class GameRoom {
   }
 
   private spawnAllPlayers(): void {
+    const alphaSpawns = shuffleCopy(this.getModeSpawns('alpha'));
+    const omegaSpawns = shuffleCopy(this.getModeSpawns('omega'));
     let alphaIdx = 0;
     let omegaIdx = 0;
     const isEcon = this.isRoundMode();
     for (const p of this.players.values()) {
       const survived = p.alive && this.roundNumber > 1;
+      const teamSpawns = p.team === 'alpha' ? alphaSpawns : omegaSpawns;
       const idx = p.team === 'alpha' ? alphaIdx++ : omegaIdx++;
-      const spawn = this.pickSpawn(p.team, idx);
+      const rawSpawn =
+        teamSpawns.length > 0
+          ? teamSpawns[idx % teamSpawns.length]
+          : this.pickSpawn(p.team, idx);
+      const spawn = { pos: { ...rawSpawn.pos }, yaw: rawSpawn.yaw };
       p.pos.x = spawn.pos.x;
       p.pos.y = spawn.pos.y;
       p.pos.z = spawn.pos.z;
@@ -1648,11 +1685,12 @@ export class GameRoom {
   private spawnDroppedWeapon(weaponId: WeaponId, ammo: number, pos: Vec3, yaw: number): void {
     const def = WEAPONS[weaponId];
     const clampedAmmo = Math.max(0, Math.min(def.magSize, Math.round(ammo)));
+    const y = Number.isFinite(pos.y) ? pos.y : 0;
     this.droppedWeapons.push({
       id: `dw_${++this.dropCounter}`,
       weaponId,
       ammo: clampedAmmo,
-      pos: { x: pos.x, y: 0, z: pos.z },
+      pos: { x: pos.x, y, z: pos.z },
       yaw,
       ttlSec: DROPPED_WEAPON_TTL_SEC,
     });
@@ -1667,6 +1705,7 @@ export class GameRoom {
     let bestDistSq = PICKUP_RADIUS * PICKUP_RADIUS;
     for (let i = 0; i < this.droppedWeapons.length; i++) {
       const dw = this.droppedWeapons[i];
+      if (Math.abs(dw.pos.y - p.pos.y) > 2.2) continue;
       const dx = dw.pos.x - p.pos.x;
       const dz = dw.pos.z - p.pos.z;
       const d2 = dx * dx + dz * dz;
@@ -1698,16 +1737,7 @@ export class GameRoom {
     p.ammoByWeapon[picked.weaponId] = picked.ammo;
     p.reloadUntil = 0;
 
-    this.sink.emitToPlayer(p.id, 'player:loadoutApplied', {
-      loadout: { ...p.loadout },
-      weaponId: p.weaponId,
-      ammo: picked.ammo,
-      hasPrimary: p.hasPrimary,
-      money: p.money,
-      grenades: p.grenades,
-      smokes: p.smokes,
-      immediate: true,
-    });
+    this.emitLoadoutState(p, { immediate: true });
     this.broadcastRoomState();
     return true;
   }
@@ -1738,10 +1768,12 @@ export class GameRoom {
       g.pos.y += g.vel.y * dt;
       g.pos.z += g.vel.z * dt;
 
-      const floorY =
-        this.settings.mapId === 'de_dust2'
-          ? (sampleDust2FloorY(g.pos.x, g.pos.z) ?? sampleDust2FloorY(prevX, prevZ) ?? 0)
-          : 0;
+      const useGrid = hasGrid(this.settings.mapId);
+      const floorY = useGrid
+        ? (sampleMapFloorY(this.settings.mapId, g.pos.x, g.pos.z) ??
+            sampleMapFloorY(this.settings.mapId, prevX, prevZ) ??
+            0)
+        : 0;
       if (g.pos.y < floorY + r) {
         g.pos.y = floorY + r;
         if (Math.abs(g.vel.y) > 1.2) {
@@ -1753,9 +1785,9 @@ export class GameRoom {
         g.vel.z *= 0.72;
       }
 
-      if (this.settings.mapId === 'de_dust2' && isDust2Blocked(g.pos.x, g.pos.z)) {
-        const hitX = isDust2Blocked(g.pos.x, prevZ);
-        const hitZ = isDust2Blocked(prevX, g.pos.z);
+      if (useGrid && isMapBlocked(this.settings.mapId, g.pos.x, g.pos.z)) {
+        const hitX = isMapBlocked(this.settings.mapId, g.pos.x, prevZ);
+        const hitZ = isMapBlocked(this.settings.mapId, prevX, g.pos.z);
         if (hitX) {
           g.pos.x = prevX;
           g.vel.x = -g.vel.x * 0.52;
@@ -2207,15 +2239,7 @@ export class GameRoom {
     };
     this.sink.emitToRoom(this.roomId, 'combat:kill', entry);
 
-    if (this.settings.mode === 'tdm') {
-      this.scores[killer.team] += 1;
-      if (this.scores[killer.team] >= this.settings.scoreLimit) {
-        this.finishMatch(
-          killer.team,
-          `${killer.team === 'alpha' ? 'ALPHA' : 'OMEGA'} takımı ${this.settings.scoreLimit} öldürmeye ulaştı!`
-        );
-      }
-    } else if (this.isRoundMode()) {
+    if (this.isRoundMode()) {
       this.checkRoundWinCondition();
     }
   }
@@ -2438,9 +2462,7 @@ export class GameRoom {
       }
     }
 
-    if (this.settings.mode === 'domination') {
-      this.stepDomination(dt);
-    } else if (this.settings.mode === 'bomb') {
+    if (this.settings.mode === 'bomb') {
       this.stepBomb(dt);
     }
 
@@ -2500,72 +2522,6 @@ export class GameRoom {
 
     if (this.status === 'playing') {
       this.sink.emitToRoom(this.roomId, 'game:snapshot', this.buildSnapshot(now));
-    }
-  }
-
-  private stepDomination(dt: number): void {
-    const mapZones = getMap(this.settings.mapId).captureZones;
-    for (let i = 0; i < mapZones.length; i++) {
-      const def = mapZones[i];
-      const z = this.zones[i];
-      let alphaIn = 0;
-      let omegaIn = 0;
-
-      for (const p of this.players.values()) {
-        if (!p.alive) continue;
-        const dx = p.pos.x - def.position.x;
-        const dz = p.pos.z - def.position.z;
-        if (dx * dx + dz * dz <= def.radius * def.radius) {
-          if (p.team === 'alpha') alphaIn++;
-          else omegaIn++;
-        }
-      }
-
-      z.contested = alphaIn > 0 && omegaIn > 0;
-      if (!z.contested && (alphaIn > 0 || omegaIn > 0)) {
-        const rate = 24 * Math.min(3, Math.max(alphaIn, omegaIn)) * dt;
-        if (alphaIn > 0) {
-          z.progress = Math.min(100, z.progress + rate);
-          if (z.progress >= 100 && z.owner !== 'alpha') {
-            z.owner = 'alpha';
-            for (const p of this.players.values()) {
-              if (p.alive && p.team === 'alpha') {
-                const dx = p.pos.x - def.position.x;
-                const dz = p.pos.z - def.position.z;
-                if (dx * dx + dz * dz <= def.radius * def.radius) p.score += 150;
-              }
-            }
-          }
-        } else if (omegaIn > 0) {
-          z.progress = Math.max(-100, z.progress - rate);
-          if (z.progress <= -100 && z.owner !== 'omega') {
-            z.owner = 'omega';
-            for (const p of this.players.values()) {
-              if (p.alive && p.team === 'omega') {
-                const dx = p.pos.x - def.position.x;
-                const dz = p.pos.z - def.position.z;
-                if (dx * dx + dz * dz <= def.radius * def.radius) p.score += 150;
-              }
-            }
-          }
-        }
-      }
-    }
-
-    this.domScoreAccum += dt;
-    if (this.domScoreAccum >= 1.0) {
-      const ticks = Math.floor(this.domScoreAccum);
-      this.domScoreAccum -= ticks;
-      for (const z of this.zones) {
-        if (z.owner === 'alpha') this.scores.alpha += ticks;
-        else if (z.owner === 'omega') this.scores.omega += ticks;
-      }
-
-      if (this.scores.alpha >= this.settings.scoreLimit) {
-        this.finishMatch('alpha', `ALPHA takımı ${this.settings.scoreLimit} bölge puanına ulaştı!`);
-      } else if (this.scores.omega >= this.settings.scoreLimit) {
-        this.finishMatch('omega', `OMEGA takımı ${this.settings.scoreLimit} bölge puanına ulaştı!`);
-      }
     }
   }
 
