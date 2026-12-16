@@ -118,6 +118,8 @@ export const MAPS: Record<string, MapDefinition> = {
     description: 'Efsanevi Counter-Strike Dust 2 haritası — Uzun A, Kısa (Catwalk), Orta Kapılar ve B Tünelleri.',
     meshMap: true,
     modelPath: '/assets/maps/de_dust2.glb',
+    minimapImage: '/assets/maps/de_dust2_minimap.png',
+    ambientSound: 'wind_warm',
     modelScale: 0.0254,
     modelOffset: { x: 8.128, y: 5.5, z: 28.448 },
     modelFlipYZ: true,
@@ -177,6 +179,40 @@ export const MAPS: Record<string, MapDefinition> = {
         { pos: { x: 14.48, y: 2.25, z: -31.24 }, yaw: 1.57 },
         { pos: { x: 18.8, y: 2.25, z: -26.16 }, yaw: 1.57 },
       ],
+    },
+    spawnPointsByMode: {
+      bomb: {
+        alpha: [
+          { pos: { x: -7.11, y: 8.75, z: 48.77 }, yaw: 0.0 },
+          { pos: { x: -12.19, y: 8.75, z: 48.77 }, yaw: 0.0 },
+          { pos: { x: -17.27, y: 8.75, z: 48.77 }, yaw: 0.0 },
+          { pos: { x: -9.65, y: 8.9, z: 51.82 }, yaw: 0.0 },
+          { pos: { x: -19.81, y: 8.9, z: 51.82 }, yaw: 0.0 },
+        ],
+        omega: [
+          { pos: { x: 14.48, y: 2.25, z: -26.16 }, yaw: 1.57 },
+          { pos: { x: 11.94, y: 2.25, z: -28.7 }, yaw: 1.57 },
+          { pos: { x: 17.02, y: 2.25, z: -28.7 }, yaw: 1.57 },
+          { pos: { x: 14.48, y: 2.25, z: -31.24 }, yaw: 1.57 },
+          { pos: { x: 18.8, y: 2.25, z: -26.16 }, yaw: 1.57 },
+        ],
+      },
+      rounds: {
+        alpha: [
+          { pos: { x: -12.19, y: 8.75, z: 48.77 }, yaw: 0.0 },
+          { pos: { x: -29.97, y: 8.75, z: 36.07 }, yaw: 0.0 },
+          { pos: { x: 18.29, y: 5.5, z: 33.53 }, yaw: 0.0 },
+          { pos: { x: -17.27, y: 8.75, z: 48.77 }, yaw: 0.0 },
+          { pos: { x: -7.11, y: 8.75, z: 48.77 }, yaw: 0.0 },
+        ],
+        omega: [
+          { pos: { x: 14.48, y: 2.25, z: -26.16 }, yaw: 3.14 },
+          { pos: { x: 0.51, y: 2.25, z: -27.43 }, yaw: 3.14 },
+          { pos: { x: -22.35, y: 5.5, z: -24.89 }, yaw: 3.14 },
+          { pos: { x: 32.26, y: 5.03, z: -28.7 }, yaw: 3.14 },
+          { pos: { x: 17.02, y: 2.25, z: -28.7 }, yaw: 3.14 },
+        ],
+      },
     },
     waypoints: [
       { id: 0, x: -12.19, y: 8.75, z: 48.77, neighbors: [1, 2, 3] },
