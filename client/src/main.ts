@@ -1,5 +1,5 @@
 import '@shared/maps/index';
-import { MAP_LIST, getMap, getRegionAt } from '@shared/mapData';
+import { MAP_LIST, coerceModeForMap, getMap, getMapAllowedModes, getRegionAt } from '@shared/mapData';
 import type {
   GameMode,
   GameSnapshot,
@@ -35,8 +35,26 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const MODE_LABELS: Record<GameMode, string> = {
   bomb: 'BOMBA İMHA',
-  rounds: 'ÖLÜM KALIM',
+  tdm: 'DEATHMATCH',
+  rounds: '5v5 TAKTİKSEL',
 };
+
+function syncModeSelectForMap(
+  sel: HTMLSelectElement | null,
+  mapId: MapId,
+  preferredMode?: GameMode
+): GameMode {
+  const allowed = getMapAllowedModes(mapId);
+  const current = preferredMode ?? ((sel?.value as GameMode) || 'bomb');
+  const coerced = coerceModeForMap(mapId, current);
+  if (sel) {
+    for (const opt of Array.from(sel.options)) {
+      opt.disabled = !allowed.includes(opt.value as GameMode);
+    }
+    sel.value = coerced;
+  }
+  return coerced;
+}
 
 function getWebMinimapSrc(mapId: MapId): string {
   const m = getMap(mapId);
@@ -406,11 +424,11 @@ function renderLobby(
   updateLobbyMapPreview(state.settings.mapId);
 
   $<HTMLSelectElement>('lobby-map-select').value = state.settings.mapId;
-  $<HTMLSelectElement>('lobby-mode-select').value = state.settings.mode;
+  syncModeSelectForMap($<HTMLSelectElement>('lobby-mode-select'), state.settings.mapId, state.settings.mode);
   $<HTMLInputElement>('lobby-score-limit').value = String(state.settings.scoreLimit);
   $<HTMLInputElement>('lobby-time-limit').value = String(state.settings.timeLimitSec);
 
-  $('lobby-score-label').textContent = 'Tur Limiti';
+  $('lobby-score-label').textContent = state.settings.mode === 'tdm' ? 'Öldürme Limiti' : 'Tur Limiti';
 
   const renderTeamSlots = (team: TeamId, containerId: string, countId: string) => {
     const members = state.players.filter((p) => p.team === team);
@@ -1001,7 +1019,9 @@ async function bootstrap(): Promise<void> {
       $('hud-mode-badge').textContent =
         snap.mode === 'bomb'
           ? `BOMBA İMHA · TUR ${snap.roundNumber}`
-          : `ÖLÜM KALIM · TUR ${snap.roundNumber}`;
+          : snap.mode === 'tdm'
+            ? 'DEATHMATCH · ÖLÜM MAÇI'
+            : `5v5 TAKTİKSEL · TUR ${snap.roundNumber}`;
 
       $('hud-zones').classList.add('hidden');
 
@@ -1204,11 +1224,14 @@ async function bootstrap(): Promise<void> {
     const sel = $<HTMLSelectElement>('create-map');
     if (sel) sel.value = mapId;
     syncCreateMapCards(mapId);
+    syncModeSelectForMap($<HTMLSelectElement>('create-mode'), mapId);
   };
   renderCreateMapCards(selectCreateMap);
+  syncModeSelectForMap($<HTMLSelectElement>('create-mode'), ($<HTMLSelectElement>('create-map')?.value || 'de_dust2') as MapId);
   $<HTMLSelectElement>('create-map').addEventListener('change', (e) => {
     const mapId = (e.target as HTMLSelectElement).value as MapId;
     syncCreateMapCards(mapId);
+    syncModeSelectForMap($<HTMLSelectElement>('create-mode'), mapId);
   });
 
   // Wire Home Buttons
@@ -1330,7 +1353,8 @@ async function bootstrap(): Promise<void> {
 
   $<HTMLSelectElement>('lobby-map-select').addEventListener('change', async (e) => {
     const mapId = (e.target as HTMLSelectElement).value as MapId;
-    await net.updateSettings({ mapId });
+    const mode = syncModeSelectForMap($<HTMLSelectElement>('lobby-mode-select'), mapId);
+    await net.updateSettings({ mapId, mode });
   });
   $<HTMLSelectElement>('lobby-mode-select').addEventListener('change', async (e) => {
     const mode = (e.target as HTMLSelectElement).value as GameMode;

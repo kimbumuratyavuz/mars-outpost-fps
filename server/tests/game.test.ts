@@ -304,20 +304,23 @@ test('Buy window allows loadout/item purchases inside spawn during prep/buy wind
   manager.disposeAll();
 });
 
-test('All 4 registered maps have valid grids, mode spawns, waypoints, bomb sites, and regions', () => {
-  const expectedIds = ['de_dust2', 'de_sanliurfa', 'de_beyoglu', 'de_manisa'];
+test('All 4 registered maps have valid grids, mode spawns, waypoints, regions, and per-map mode enforcement', () => {
+  const expectedIds = ['de_dust2', 'cs_assault', 'fy_snow', 'dm_lowpoly'] as const;
   assert.equal(MAP_LIST.length, expectedIds.length);
   for (const id of expectedIds) {
     const map = getMap(id);
     assert.equal(map.id, id, `Map ${id} must be registered`);
     assert.equal(hasGrid(id), true, `${id} must register a 1m walkable grid`);
-    assert.ok(map.arenaHalfX >= 40, `${id} should have valid arenaHalfX`);
-    assert.ok(map.regions.length >= 4, `${id} should have named regions`);
-    assert.ok(map.captureZones.some((z) => z.id === 'A'), `${id} needs bomb site A`);
-    assert.ok(map.captureZones.some((z) => z.id === 'B'), `${id} needs bomb site B`);
+    assert.ok(map.arenaHalfX >= 25, `${id} should have valid arenaHalfX`);
+    assert.ok(map.regions.length >= 3, `${id} should have named regions`);
     assert.ok(map.waypoints.length >= 20, `${id} needs rich bot waypoints`);
+    if (id === 'de_dust2') {
+      assert.ok(map.captureZones.some((z) => z.id === 'A'), `${id} needs bomb site A`);
+      assert.ok(map.captureZones.some((z) => z.id === 'B'), `${id} needs bomb site B`);
+    }
 
-    for (const mode of ['bomb', 'rounds'] as const) {
+    const modes = map.allowedModes ?? ['bomb', 'tdm', 'rounds'];
+    for (const mode of modes) {
       for (const team of ['alpha', 'omega'] as const) {
         const spawns = getSpawnPoints(id, team, mode);
         assert.ok(spawns.length >= 5, `${id} ${mode}/${team} needs >= 5 spawns`);
@@ -343,15 +346,24 @@ test('All 4 registered maps have valid grids, mode spawns, waypoints, bomb sites
   assert.equal(getRegionAt(siteA.position, 'de_dust2')?.id, 'site_a');
   assert.equal(getRegionAt(siteB.position, 'de_dust2')?.id, 'site_b');
 
+  // Verify per-map mode restrictions
   const { manager } = createTestHarness();
-  for (const id of expectedIds) {
-    const created = manager.createRoom(`h_${id}`, `sh_${id}`, 'MapHost', {
-      mapId: id as 'de_dust2' | 'de_sanliurfa' | 'de_beyoglu' | 'de_manisa',
-    });
-    assert.equal(created.ok, true);
-    if (!created.ok) continue;
-    assert.equal(created.room.settings.mapId, id);
-    assert.ok(created.room.zones.length >= 2);
+  const snowRoom = manager.createRoom('h_snow', 'sh_snow', 'Host', { mapId: 'fy_snow', mode: 'bomb' });
+  assert.equal(snowRoom.ok, true);
+  if (snowRoom.ok) assert.equal(snowRoom.room.settings.mode, 'tdm', 'fy_snow must enforce Deathmatch (tdm)');
+
+  const lpRoom = manager.createRoom('h_lp', 'sh_lp', 'Host', { mapId: 'dm_lowpoly', mode: 'rounds' });
+  assert.equal(lpRoom.ok, true);
+  if (lpRoom.ok) assert.equal(lpRoom.room.settings.mode, 'tdm', 'dm_lowpoly must enforce Deathmatch (tdm)');
+
+  const assaultRoom = manager.createRoom('h_as', 'sh_as', 'Host', { mapId: 'cs_assault', mode: 'tdm' });
+  assert.equal(assaultRoom.ok, true);
+  if (assaultRoom.ok) assert.equal(assaultRoom.room.settings.mode, 'rounds', 'cs_assault must enforce 5v5 Tactical (rounds)');
+
+  for (const m of ['bomb', 'tdm', 'rounds'] as const) {
+    const d2Room = manager.createRoom(`h_d2_${m}`, `sh_d2_${m}`, 'Host', { mapId: 'de_dust2', mode: m });
+    assert.equal(d2Room.ok, true);
+    if (d2Room.ok) assert.equal(d2Room.room.settings.mode, m, `de_dust2 must allow ${m}`);
   }
 
   manager.disposeAll();

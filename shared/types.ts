@@ -1,8 +1,13 @@
 export type TeamId = 'alpha' | 'omega';
 
-export type GameMode = 'rounds' | 'bomb';
+export type GameMode = 'tdm' | 'rounds' | 'bomb';
 
-export type MapId = 'de_dust2' | 'de_sanliurfa' | 'de_beyoglu' | 'de_manisa';
+export type MapId = 'de_dust2' | 'cs_assault' | 'fy_snow' | 'dm_lowpoly';
+
+export interface SpawnPoint {
+  pos: Vec3;
+  yaw: number;
+}
 
 export type RoomStatus = 'lobby' | 'playing' | 'ended';
 

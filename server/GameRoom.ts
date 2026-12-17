@@ -1,5 +1,6 @@
 import {
   DEFAULT_MAP_ID,
+  coerceModeForMap,
   getMap,
   hasLineOfSight,
   isNearTeamSpawn,
@@ -209,13 +210,15 @@ const BOT_NAMES = [
 const BOT_PRIMARY_POOL: WeaponId[] = ['ar_a', 'ar_g', 'uzi_c', 'shotgun_i', 'heavy_f'];
 
 const MODE_DEFAULTS: Record<GameMode, { scoreLimit: number; timeLimitSec: number }> = {
+  tdm: { scoreLimit: 40, timeLimitSec: 420 },
   rounds: { scoreLimit: 5, timeLimitSec: 90 },
   bomb: { scoreLimit: 5, timeLimitSec: 105 },
 };
 
 function normalizeGameMode(raw?: string): GameMode {
   if (raw === 'bomb') return 'bomb';
-  if (raw === 'rounds' || raw === 'tdm' || raw === 'domination') return 'rounds';
+  if (raw === 'tdm' || raw === 'domination') return 'tdm';
+  if (raw === 'rounds') return 'rounds';
   return 'bomb';
 }
 
@@ -295,9 +298,9 @@ export class GameRoom {
     this.roomId = roomId;
     this.hostId = hostId;
     this.sink = sink;
-    const mode: GameMode = normalizeGameMode(settings.mode as string | undefined);
-    const def = MODE_DEFAULTS[mode];
     const mapId = settings.mapId && isValidMapId(settings.mapId) ? settings.mapId : DEFAULT_MAP_ID;
+    const mode: GameMode = coerceModeForMap(mapId, normalizeGameMode(settings.mode as string | undefined));
+    const def = MODE_DEFAULTS[mode];
     this.settings = {
       roomName: (settings.roomName || `Mars Odası ${roomId}`).slice(0, 32),
       mode,
@@ -730,21 +733,24 @@ export class GameRoom {
       return { ok: false, error: 'Maç devam ederken ayarlar değiştirilemez.' };
     }
 
-    const modeChanged = patch.mode && patch.mode !== this.settings.mode;
-    if (patch.mode && (patch.mode === 'rounds' || patch.mode === 'bomb')) {
-      this.settings.mode = patch.mode;
-      if (modeChanged && patch.scoreLimit === undefined && patch.timeLimitSec === undefined) {
-        const def = MODE_DEFAULTS[patch.mode];
-        this.settings.scoreLimit = def.scoreLimit;
-        this.settings.timeLimitSec = def.timeLimitSec;
-      }
-    }
-    if (patch.roomName !== undefined) {
-      this.settings.roomName = patch.roomName.trim().slice(0, 32) || this.settings.roomName;
-    }
     if (patch.mapId && isValidMapId(patch.mapId)) {
       this.settings.mapId = patch.mapId;
       this.resetZones();
+    }
+    const requestedMode: GameMode =
+      patch.mode && (patch.mode === 'tdm' || patch.mode === 'rounds' || patch.mode === 'bomb')
+        ? patch.mode
+        : this.settings.mode;
+    const coercedMode = coerceModeForMap(this.settings.mapId, requestedMode);
+    const modeChanged = coercedMode !== this.settings.mode;
+    this.settings.mode = coercedMode;
+    if ((modeChanged || patch.mode) && patch.scoreLimit === undefined && patch.timeLimitSec === undefined) {
+      const def = MODE_DEFAULTS[coercedMode];
+      this.settings.scoreLimit = def.scoreLimit;
+      this.settings.timeLimitSec = def.timeLimitSec;
+    }
+    if (patch.roomName !== undefined) {
+      this.settings.roomName = patch.roomName.trim().slice(0, 32) || this.settings.roomName;
     }
     if (typeof patch.scoreLimit === 'number' && patch.scoreLimit >= 1 && patch.scoreLimit <= 500) {
       this.settings.scoreLimit = Math.round(patch.scoreLimit);
