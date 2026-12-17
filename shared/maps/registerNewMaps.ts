@@ -3,12 +3,13 @@ import { registerMapGrid } from '../mapGrid.js';
 import { BAKED_MESH_MAPS } from '../newMapsGrids.js';
 import type { AABB, GameMode, MapId } from '../types.js';
 
-function makeBoundaryColliders(half: number): AABB[] {
+function makeBoundaryColliders(half: number, extra: AABB[] = []): AABB[] {
   return [
     { minX: -half - 2, maxX: -half, minY: -2, maxY: 20, minZ: -half - 2, maxZ: half + 2, kind: 'wall' },
     { minX: half, maxX: half + 2, minY: -2, maxY: 20, minZ: -half - 2, maxZ: half + 2, kind: 'wall' },
     { minX: -half, maxX: half, minY: -2, maxY: 20, minZ: -half - 2, maxZ: -half, kind: 'wall' },
     { minX: -half, maxX: half, minY: -2, maxY: 20, minZ: half, maxZ: half + 2, kind: 'wall' },
+    ...extra,
   ];
 }
 
@@ -32,7 +33,7 @@ function registerBakedMap(
   meta: Omit<
     MapDefinition,
     'id' | 'meshMap' | 'modelPath' | 'modelScale' | 'modelOffset' | 'modelFlipYZ' | 'minimapImage' | 'arenaHalfX' | 'arenaHalfZ' | 'spawnPoints' | 'spawnPointsByMode' | 'waypoints' | 'walls' | 'props' | 'colliders' | 'captureZones'
-  > & { allowedModes: GameMode[] }
+  > & { allowedModes: GameMode[]; extraColliders?: AABB[] }
 ): void {
   const b = BAKED_MESH_MAPS[id];
   const half = Number((b.width * 0.5).toFixed(2));
@@ -70,7 +71,7 @@ function registerBakedMap(
     waypoints: buildWaypointGraph(b.waypoints),
     walls: [],
     props: [],
-    colliders: makeBoundaryColliders(half),
+    colliders: makeBoundaryColliders(half, meta.extraColliders ?? []),
   });
 }
 
@@ -100,21 +101,32 @@ registerBakedMap('cs_assault', {
     wallCapColor: 10395294,
     sunColor: 16773334,
     sunIntensity: 1.42,
+    ambientColor: '#cfdbe6',
+    ambientEnergy: 0.84,
+    tonemapExposure: 1.12,
+    glowIntensity: 0.22,
+    ssaoEnabled: true,
     hemiSky: 12177130,
     hemiGround: 6316128,
     minimapBg: '#101822',
   },
+  extraColliders: [
+    // Invisible barrier across the chain-link fence gate in front of the warehouse
+    { minX: -10.3, maxX: -8.9, minY: 0, maxY: 6.0, minZ: -24.2, maxZ: -16.2, kind: 'wall' },
+  ],
   lights: [
-    { type: 'omni', position: [10.0, 5.4, -18.0], color: '#fff4e2', energy: 4.4, range: 28 },
-    { type: 'omni', position: [21.0, 5.4, -19.0], color: '#fff4e2', energy: 4.4, range: 28 },
-    { type: 'omni', position: [12.0, 5.4, -29.0], color: '#ffeccf', energy: 4.2, range: 28 },
-    { type: 'omni', position: [22.0, 5.4, -31.0], color: '#ffeccf', energy: 4.2, range: 28 },
-    { type: 'omni', position: [16.0, 3.2, -23.0], color: '#fff6e8', energy: 3.8, range: 24 },
-    { type: 'omni', position: [4.0, 4.2, -21.0], color: '#e6f3ff', energy: 3.4, range: 22 },
-    { type: 'omni', position: [13.0, 4.5, 16.0], color: '#fff3e0', energy: 3.2, range: 24 },
-    { type: 'omni', position: [6.0, 4.2, 17.0], color: '#fff5e6', energy: 3.4, range: 24 },
-    { type: 'omni', position: [24.0, 4.2, 12.0], color: '#fff5e6', energy: 3.4, range: 24 },
-    { type: 'omni', position: [-4.0, 4.2, 16.0], color: '#eef6ff', energy: 3.0, range: 22 },
+    { type: 'omni', position: [10.0, 5.4, -18.0], color: '#fff4e2', energy: 4.5, range: 28 },
+    { type: 'omni', position: [21.0, 5.4, -19.0], color: '#fff4e2', energy: 4.5, range: 28 },
+    { type: 'omni', position: [10.0, 5.4, -30.0], color: '#ffeccf', energy: 4.5, range: 28 },
+    { type: 'omni', position: [24.0, 5.4, -29.0], color: '#ffeccf', energy: 4.5, range: 28 },
+    { type: 'omni', position: [25.0, 4.8, -18.0], color: '#fff6e8', energy: 4.2, range: 26 },
+    { type: 'omni', position: [4.0, 4.2, -21.0], color: '#e6f3ff', energy: 3.6, range: 22 },
+    { type: 'omni', position: [18.0, 4.8, 16.0], color: '#fff3e0', energy: 3.8, range: 26 },
+    { type: 'omni', position: [6.0, 4.8, 17.0], color: '#fff5e6', energy: 3.8, range: 26 },
+    { type: 'omni', position: [-6.0, 4.8, 15.0], color: '#eef6ff', energy: 3.8, range: 26 },
+    { type: 'omni', position: [-16.0, 4.8, 12.0], color: '#fff5e6', energy: 3.6, range: 24 },
+    { type: 'omni', position: [24.0, 4.8, 10.0], color: '#fff5e6', energy: 3.6, range: 24 },
+    { type: 'omni', position: [12.0, 4.8, 22.0], color: '#fff3e0', energy: 3.4, range: 24 },
   ],
   regions: [
     { id: 'warehouse', name: 'DEPO İÇİ (ALPHA / T)', shortLabel: 'DEPO', minX: 1, maxX: 29, minZ: -38, maxZ: -12, color: 'rgba(23,230,178,0.15)' },
