@@ -6,8 +6,8 @@ import type { MapId } from '../types.js';
 export const DE_BEYOGLU_MAP: MapDefinition = ({
   "id": "de_beyoglu",
   "name": "Beyoğlu / Taksim",
-  "tag": "İSTİKLAL CADDESİ · GECE 5v5",
-  "description": "Gece neon ışıkları altında İstiklal Caddesi, nostaljik kırmızı tramvay, Taksim Meydanı ve tarihi Çiçek Pasajı.",
+  "tag": "İSTİKLAL & METRO · GECE 5v5",
+  "description": "Galata Meydanı'ndan Gezi Parkı'na diyagonal İstiklal Caddesi, açılı nostaljik kırmızı tramvay, yükseltilmiş Taksim Cumhuriyet Meydanı, Çiçek Pasajı ve yeraltı neon Metro Alt Geçidi.",
   "meshMap": true,
   "modelPath": "/assets/maps/de_beyoglu.glb",
   "modelScale": 1.0,
@@ -18,8 +18,8 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
   },
   "minimapImage": "/assets/maps/de_beyoglu_minimap.png",
   "ambientSound": "city_night",
-  "arenaHalfX": 48.0,
-  "arenaHalfZ": 56.0,
+  "arenaHalfX": 54.0,
+  "arenaHalfZ": 46.0,
   "theme": {
     "skyStops": [
       [
@@ -40,8 +40,8 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
       ]
     ],
     "fogColor": "#1e2038",
-    "fogDensity": 0.0032,
-    "groundBase": "#222432",
+    "fogDensity": 0.003,
+    "groundBase": "#202230",
     "groundDetailA": "rgba(95, 110, 155, 0.14)",
     "groundDetailB": "rgba(24, 26, 40, 0.22)",
     "gridColor": "rgba(180, 200, 255, 0.05)",
@@ -50,55 +50,94 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     "wallDarkColor": 5525062,
     "wallCapColor": 8612432,
     "sunColor": "#9bb8ff",
-    "sunIntensity": 0.65,
-    "sunPitchDeg": -48.0,
-    "sunYawDeg": 42.0,
-    "ambientEnergy": 0.58,
+    "sunIntensity": 0.68,
+    "sunPitchDeg": -46.0,
+    "sunYawDeg": 38.0,
+    "ambientEnergy": 0.6,
     "tonemapExposure": 1.15,
-    "glowIntensity": 0.55,
+    "glowIntensity": 0.56,
     "ssaoEnabled": true,
     "hemiSky": 4871032,
     "hemiGround": 1776686,
-    "minimapBg": "#0c1020",
+    "minimapBg": "#0b0f1e",
     "skyTopColor": "#0c1428",
     "skyHorizonColor": "#2b2848",
     "groundHorizonColor": "#1b1c2e",
     "groundBottomColor": "#0d0e18",
-    "ambientColor": "#4a5378"
+    "ambientColor": "#4c567d"
   },
   "lights": [
     {
       "type": "omni",
       "position": [
-        -10.2,
+        -41.0,
+        5.05,
+        0.0
+      ],
+      "color": "#ffbe6b",
+      "energy": 2.8,
+      "range": 21.0,
+      "attenuation": 1.5,
+      "shadow": false
+    },
+    {
+      "type": "omni",
+      "position": [
+        41.5,
+        3.45,
+        0.0
+      ],
+      "color": "#ffcb7d",
+      "energy": 2.8,
+      "range": 21.0,
+      "attenuation": 1.5,
+      "shadow": false
+    },
+    {
+      "type": "omni",
+      "position": [
+        -21.5,
         4.2,
-        11.5
+        -4.6
       ],
       "color": "#ff2a85",
       "energy": 2.2,
-      "range": 15.0,
+      "range": 16.0,
       "attenuation": 1.5,
       "shadow": false
     },
     {
       "type": "omni",
       "position": [
-        10.2,
+        -1.0,
+        3.45,
+        -6.2
+      ],
+      "color": "#ffd08a",
+      "energy": 2.8,
+      "range": 19.0,
+      "attenuation": 1.5,
+      "shadow": false
+    },
+    {
+      "type": "omni",
+      "position": [
+        14.5,
         4.2,
-        4.5
+        8.5
       ],
       "color": "#00e5ff",
       "energy": 2.2,
-      "range": 15.0,
+      "range": 16.0,
       "attenuation": 1.5,
       "shadow": false
     },
     {
       "type": "omni",
       "position": [
-        -10.2,
+        24.5,
         4.2,
-        -5.5
+        6.2
       ],
       "color": "#ffb020",
       "energy": 2.1,
@@ -109,12 +148,25 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     {
       "type": "omni",
       "position": [
-        10.2,
-        4.2,
-        -29.5
+        7.5,
+        5.6,
+        -26.5
       ],
-      "color": "#ff2a85",
-      "energy": 2.0,
+      "color": "#ffd99a",
+      "energy": 3.1,
+      "range": 24.0,
+      "attenuation": 1.5,
+      "shadow": false
+    },
+    {
+      "type": "omni",
+      "position": [
+        -4.5,
+        4.1,
+        -20.2
+      ],
+      "color": "#00e5ff",
+      "energy": 1.9,
       "range": 14.0,
       "attenuation": 1.5,
       "shadow": false
@@ -122,12 +174,12 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     {
       "type": "omni",
       "position": [
-        -8.8,
-        3.45,
-        -28.0
+        22.5,
+        4.65,
+        -34.5
       ],
       "color": "#ffcb7d",
-      "energy": 2.5,
+      "energy": 2.4,
       "range": 17.0,
       "attenuation": 1.5,
       "shadow": false
@@ -135,64 +187,38 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     {
       "type": "omni",
       "position": [
-        8.4,
-        3.45,
-        -6.5
+        -39.6,
+        4.0,
+        -26.5
       ],
-      "color": "#ffd08a",
-      "energy": 2.6,
-      "range": 18.0,
+      "color": "#ff2a85",
+      "energy": 2.2,
+      "range": 16.0,
       "attenuation": 1.5,
       "shadow": false
     },
     {
       "type": "omni",
       "position": [
-        8.4,
-        3.45,
-        21.5
+        -24.8,
+        4.0,
+        -27.5
       ],
-      "color": "#ffcb7d",
-      "energy": 2.5,
-      "range": 17.0,
+      "color": "#ffb020",
+      "energy": 2.1,
+      "range": 16.0,
       "attenuation": 1.5,
       "shadow": false
     },
     {
       "type": "omni",
       "position": [
-        0.0,
-        5.05,
-        40.2
-      ],
-      "color": "#ffbe6b",
-      "energy": 2.8,
-      "range": 20.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        0.0,
-        3.45,
-        -44.2
-      ],
-      "color": "#ffcb7d",
-      "energy": 2.8,
-      "range": 20.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        27.0,
+        10.5,
         5.2,
-        -23.0
+        20.0
       ],
-      "color": "#ffd99a",
-      "energy": 3.0,
+      "color": "#ffd488",
+      "energy": 3.2,
       "range": 22.0,
       "attenuation": 1.5,
       "shadow": false
@@ -200,26 +226,13 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     {
       "type": "omni",
       "position": [
-        37.5,
-        4.25,
-        -32.0
+        -5.5,
+        3.45,
+        19.8
       ],
-      "color": "#ffcb7d",
-      "energy": 2.4,
-      "range": 16.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        19.8,
-        3.9,
-        -13.7
-      ],
-      "color": "#00e5ff",
-      "energy": 1.8,
-      "range": 13.0,
+      "color": "#ffbe6b",
+      "energy": 2.1,
+      "range": 15.0,
       "attenuation": 1.5,
       "shadow": false
     },
@@ -227,63 +240,50 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
       "type": "omni",
       "position": [
         -24.0,
-        5.0,
-        -15.0
-      ],
-      "color": "#ffd488",
-      "energy": 3.1,
-      "range": 21.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -16.2,
-        4.65,
-        -7.2
-      ],
-      "color": "#ffbe6b",
-      "energy": 2.0,
-      "range": 14.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -43.6,
-        4.0,
-        -14.5
-      ],
-      "color": "#ff2a85",
-      "energy": 2.2,
-      "range": 16.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -28.0,
-        3.9,
-        14.3
-      ],
-      "color": "#ffb020",
-      "energy": 2.2,
-      "range": 16.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        23.0,
-        4.0,
-        11.5
+        1.4,
+        36.7
       ],
       "color": "#00e5ff",
-      "energy": 2.2,
+      "energy": 2.5,
+      "range": 18.0,
+      "attenuation": 1.5,
+      "shadow": false
+    },
+    {
+      "type": "omni",
+      "position": [
+        0.0,
+        1.4,
+        36.7
+      ],
+      "color": "#ff2a85",
+      "energy": 2.6,
+      "range": 19.0,
+      "attenuation": 1.5,
+      "shadow": false
+    },
+    {
+      "type": "omni",
+      "position": [
+        24.0,
+        1.4,
+        36.7
+      ],
+      "color": "#00e5ff",
+      "energy": 2.5,
+      "range": 18.0,
+      "attenuation": 1.5,
+      "shadow": false
+    },
+    {
+      "type": "omni",
+      "position": [
+        -13.5,
+        1.3,
+        24.5
+      ],
+      "color": "#ffb020",
+      "energy": 2.3,
       "range": 16.0,
       "attenuation": 1.5,
       "shadow": false
@@ -291,53 +291,53 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
   ],
   "regions": [
     {
-      "id": "galata_yokusu",
-      "name": "GALATA YOKUŞU",
+      "id": "galata_meydani",
+      "name": "GALATA MEYDANI",
       "shortLabel": "GALATA",
-      "minX": -34.0,
-      "maxX": 34.0,
-      "minZ": 33.0,
-      "maxZ": 52.0,
+      "minX": -50.0,
+      "maxX": -35.0,
+      "minZ": -18.0,
+      "maxZ": 18.0,
       "color": "rgba(236, 232, 225, 0.08)"
     },
     {
       "id": "gezi_parki",
-      "name": "GEZİ PARKI GİRİŞİ",
+      "name": "TAKSİM GEZİ PARKI",
       "shortLabel": "GEZİ",
-      "minX": -38.0,
-      "maxX": 38.0,
-      "minZ": -52.0,
-      "maxZ": -37.0,
+      "minX": 34.0,
+      "maxX": 50.0,
+      "minZ": -24.0,
+      "maxZ": 24.0,
       "color": "rgba(236, 232, 225, 0.08)"
     },
     {
       "id": "istiklal",
       "name": "İSTİKLAL CADDESİ",
       "shortLabel": "İSTİKLAL",
-      "minX": -11.0,
-      "maxX": 11.0,
-      "minZ": -36.0,
-      "maxZ": 30.0,
+      "minX": -30.0,
+      "maxX": 34.0,
+      "minZ": -15.0,
+      "maxZ": 13.0,
       "color": "rgba(236, 232, 225, 0.08)"
     },
     {
       "id": "tramvay",
       "name": "NOSTALJİK TRAMVAY",
       "shortLabel": "TRAMVAY",
-      "minX": -8.0,
+      "minX": -10.0,
       "maxX": 8.0,
-      "minZ": -5.0,
-      "maxZ": 9.0,
+      "minZ": -7.0,
+      "maxZ": 6.0,
       "color": "rgba(236, 232, 225, 0.08)"
     },
     {
       "id": "site_a",
       "name": "A · TAKSİM MEYDANI",
       "shortLabel": "A SITE",
-      "minX": 14.0,
-      "maxX": 43.0,
-      "minZ": -36.0,
-      "maxZ": -10.0,
+      "minX": -10.0,
+      "maxX": 25.0,
+      "minZ": -41.0,
+      "maxZ": -16.0,
       "color": "rgba(245, 208, 97, 0.16)",
       "isSite": true
     },
@@ -345,31 +345,31 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
       "id": "site_b",
       "name": "B · ÇİÇEK PASAJI",
       "shortLabel": "B SITE",
-      "minX": -34.0,
-      "maxX": -14.0,
-      "minZ": -27.0,
-      "maxZ": -3.0,
+      "minX": -4.0,
+      "maxX": 25.0,
+      "minZ": 13.0,
+      "maxZ": 27.0,
       "color": "rgba(245, 208, 97, 0.16)",
       "isSite": true
+    },
+    {
+      "id": "metro_altgecit",
+      "name": "METRO ALT GEÇİDİ",
+      "shortLabel": "METRO",
+      "minX": -39.0,
+      "maxX": 40.0,
+      "minZ": 30.0,
+      "maxZ": 41.0,
+      "color": "rgba(236, 232, 225, 0.08)"
     },
     {
       "id": "nevizade",
       "name": "NEVİZADE SOKAĞI",
       "shortLabel": "NEVİZADE",
       "minX": -44.0,
-      "maxX": -34.0,
-      "minZ": -32.0,
-      "maxZ": 28.0,
-      "color": "rgba(236, 232, 225, 0.08)"
-    },
-    {
-      "id": "ara_sokak",
-      "name": "ARA SOKAK",
-      "shortLabel": "ARA SOKAK",
-      "minX": 15.0,
-      "maxX": 43.0,
-      "minZ": -8.0,
-      "maxZ": 28.0,
+      "maxX": -15.0,
+      "minZ": -41.0,
+      "maxZ": -14.0,
       "color": "rgba(236, 232, 225, 0.08)"
     }
   ],
@@ -378,9 +378,9 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
       "id": "A",
       "label": "A · Taksim Meydanı",
       "position": {
-        "x": 25.5,
-        "y": 0.8,
-        "z": -23.0
+        "x": 5.5,
+        "y": 1.2,
+        "z": -26.5
       },
       "radius": 6.5
     },
@@ -388,112 +388,112 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
       "id": "B",
       "label": "B · Çiçek Pasajı",
       "position": {
-        "x": -24.0,
+        "x": 10.5,
         "y": 0.0,
-        "z": -15.0
+        "z": 20.0
       },
-      "radius": 6.5
+      "radius": 6.2
     }
   ],
   "spawnPoints": {
     "alpha": [
       {
         "pos": {
-          "x": -13.0,
+          "x": -46.5,
           "y": 1.6,
-          "z": 43.0
+          "z": -10.5
         },
-        "yaw": 0.0
+        "yaw": -1.571
       },
       {
         "pos": {
-          "x": -7.0,
+          "x": -45.5,
           "y": 1.6,
-          "z": 44.5
+          "z": -6.0
         },
-        "yaw": 0.0
+        "yaw": -1.571
       },
       {
         "pos": {
-          "x": -1.5,
+          "x": -46.5,
           "y": 1.6,
-          "z": 45.2
+          "z": -1.5
         },
-        "yaw": 0.0
+        "yaw": -1.571
       },
       {
         "pos": {
-          "x": 4.0,
+          "x": -46.5,
           "y": 1.6,
-          "z": 45.2
+          "z": 3.0
         },
-        "yaw": 0.0
+        "yaw": -1.571
       },
       {
         "pos": {
-          "x": 9.5,
+          "x": -45.5,
           "y": 1.6,
-          "z": 44.2
+          "z": 7.5
         },
-        "yaw": 0.0
+        "yaw": -1.571
       },
       {
         "pos": {
-          "x": 14.5,
+          "x": -46.5,
           "y": 1.6,
-          "z": 42.8
+          "z": 11.5
         },
-        "yaw": 0.0
+        "yaw": -1.571
       }
     ],
     "omega": [
       {
         "pos": {
-          "x": -15.0,
+          "x": 45.5,
           "y": 0.0,
-          "z": -44.0
+          "z": -11.5
         },
-        "yaw": 3.142
+        "yaw": 1.571
       },
       {
         "pos": {
-          "x": -8.5,
+          "x": 44.5,
           "y": 0.0,
-          "z": -45.5
+          "z": -7.0
         },
-        "yaw": 3.142
+        "yaw": 1.571
       },
       {
         "pos": {
-          "x": -2.0,
+          "x": 45.5,
           "y": 0.0,
-          "z": -46.0
+          "z": -2.5
         },
-        "yaw": 3.142
+        "yaw": 1.571
       },
       {
         "pos": {
-          "x": 4.5,
+          "x": 45.5,
           "y": 0.0,
-          "z": -46.0
+          "z": 2.0
         },
-        "yaw": 3.142
+        "yaw": 1.571
       },
       {
         "pos": {
-          "x": 11.0,
+          "x": 44.5,
           "y": 0.0,
-          "z": -45.2
+          "z": 6.5
         },
-        "yaw": 3.142
+        "yaw": 1.571
       },
       {
         "pos": {
-          "x": 17.0,
+          "x": 45.5,
           "y": 0.0,
-          "z": -43.8
+          "z": 11.0
         },
-        "yaw": 3.142
+        "yaw": 1.571
       }
     ]
   },
@@ -502,175 +502,73 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
       "alpha": [
         {
           "pos": {
-            "x": -13.0,
+            "x": -46.5,
             "y": 1.6,
-            "z": 43.0
+            "z": -10.5
           },
-          "yaw": 0.0
+          "yaw": -1.571
         },
         {
           "pos": {
-            "x": -7.0,
+            "x": -45.5,
             "y": 1.6,
-            "z": 44.5
+            "z": -6.0
           },
-          "yaw": 0.0
+          "yaw": -1.571
         },
         {
           "pos": {
-            "x": -1.5,
+            "x": -46.5,
             "y": 1.6,
-            "z": 45.2
+            "z": -1.5
           },
-          "yaw": 0.0
+          "yaw": -1.571
         },
         {
           "pos": {
-            "x": 4.0,
+            "x": -46.5,
             "y": 1.6,
-            "z": 45.2
+            "z": 3.0
           },
-          "yaw": 0.0
+          "yaw": -1.571
         },
         {
           "pos": {
-            "x": 9.5,
+            "x": -45.5,
             "y": 1.6,
-            "z": 44.2
+            "z": 7.5
           },
-          "yaw": 0.0
+          "yaw": -1.571
         },
         {
           "pos": {
-            "x": 14.5,
+            "x": -46.5,
             "y": 1.6,
-            "z": 42.8
+            "z": 11.5
           },
-          "yaw": 0.0
+          "yaw": -1.571
         }
       ],
       "omega": [
         {
           "pos": {
-            "x": -15.0,
+            "x": 45.5,
             "y": 0.0,
-            "z": -44.0
-          },
-          "yaw": 3.142
-        },
-        {
-          "pos": {
-            "x": -8.5,
-            "y": 0.0,
-            "z": -45.5
-          },
-          "yaw": 3.142
-        },
-        {
-          "pos": {
-            "x": -2.0,
-            "y": 0.0,
-            "z": -46.0
-          },
-          "yaw": 3.142
-        },
-        {
-          "pos": {
-            "x": 4.5,
-            "y": 0.0,
-            "z": -46.0
-          },
-          "yaw": 3.142
-        },
-        {
-          "pos": {
-            "x": 11.0,
-            "y": 0.0,
-            "z": -45.2
-          },
-          "yaw": 3.142
-        },
-        {
-          "pos": {
-            "x": 17.0,
-            "y": 0.0,
-            "z": -43.8
-          },
-          "yaw": 3.142
-        }
-      ]
-    },
-    "rounds": {
-      "alpha": [
-        {
-          "pos": {
-            "x": -39.0,
-            "y": 0.0,
-            "z": 17.5
-          },
-          "yaw": 0.0
-        },
-        {
-          "pos": {
-            "x": -39.5,
-            "y": 0.0,
-            "z": 6.0
-          },
-          "yaw": 0.0
-        },
-        {
-          "pos": {
-            "x": -27.0,
-            "y": 0.0,
-            "z": 18.5
-          },
-          "yaw": 0.0
-        },
-        {
-          "pos": {
-            "x": -5.0,
-            "y": 0.0,
-            "z": 19.0
-          },
-          "yaw": 0.0
-        },
-        {
-          "pos": {
-            "x": 1.5,
-            "y": 0.0,
-            "z": 17.5
-          },
-          "yaw": 0.0
-        },
-        {
-          "pos": {
-            "x": 6.0,
-            "y": 0.0,
-            "z": 21.5
-          },
-          "yaw": 0.0
-        }
-      ],
-      "omega": [
-        {
-          "pos": {
-            "x": 19.5,
-            "y": 0.0,
-            "z": 17.0
+            "z": -11.5
           },
           "yaw": 1.571
         },
         {
           "pos": {
-            "x": 37.5,
+            "x": 44.5,
             "y": 0.0,
-            "z": 14.0
+            "z": -7.0
           },
-          "yaw": 0.0
+          "yaw": 1.571
         },
         {
           "pos": {
-            "x": 24.5,
+            "x": 45.5,
             "y": 0.0,
             "z": -2.5
           },
@@ -678,25 +576,127 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
         },
         {
           "pos": {
-            "x": 21.5,
-            "y": 0.8,
-            "z": -33.0
-          },
-          "yaw": 3.142
-        },
-        {
-          "pos": {
-            "x": 28.0,
-            "y": 0.8,
-            "z": -33.2
-          },
-          "yaw": 3.142
-        },
-        {
-          "pos": {
-            "x": 6.5,
+            "x": 45.5,
             "y": 0.0,
-            "z": -27.5
+            "z": 2.0
+          },
+          "yaw": 1.571
+        },
+        {
+          "pos": {
+            "x": 44.5,
+            "y": 0.0,
+            "z": 6.5
+          },
+          "yaw": 1.571
+        },
+        {
+          "pos": {
+            "x": 45.5,
+            "y": 0.0,
+            "z": 11.0
+          },
+          "yaw": 1.571
+        }
+      ]
+    },
+    "rounds": {
+      "alpha": [
+        {
+          "pos": {
+            "x": -37.5,
+            "y": 0.0,
+            "z": -23.0
+          },
+          "yaw": -1.571
+        },
+        {
+          "pos": {
+            "x": -36.0,
+            "y": 0.0,
+            "z": -34.0
+          },
+          "yaw": -1.571
+        },
+        {
+          "pos": {
+            "x": -26.5,
+            "y": 0.0,
+            "z": -16.5
+          },
+          "yaw": -1.2
+        },
+        {
+          "pos": {
+            "x": -34.0,
+            "y": 0.0,
+            "z": 17.5
+          },
+          "yaw": -1.571
+        },
+        {
+          "pos": {
+            "x": -34.0,
+            "y": 0.0,
+            "z": 22.5
+          },
+          "yaw": 3.142
+        },
+        {
+          "pos": {
+            "x": -24.0,
+            "y": 0.0,
+            "z": 6.0
+          },
+          "yaw": -1.571
+        }
+      ],
+      "omega": [
+        {
+          "pos": {
+            "x": 21.5,
+            "y": 1.2,
+            "z": -25.5
+          },
+          "yaw": 1.571
+        },
+        {
+          "pos": {
+            "x": 21.0,
+            "y": 1.2,
+            "z": -31.0
+          },
+          "yaw": 1.571
+        },
+        {
+          "pos": {
+            "x": 33.5,
+            "y": 0.0,
+            "z": -23.5
+          },
+          "yaw": 1.571
+        },
+        {
+          "pos": {
+            "x": 29.5,
+            "y": 0.0,
+            "z": 20.0
+          },
+          "yaw": 1.571
+        },
+        {
+          "pos": {
+            "x": 35.0,
+            "y": 0.0,
+            "z": 15.5
+          },
+          "yaw": 1.571
+        },
+        {
+          "pos": {
+            "x": 35.0,
+            "y": 0.0,
+            "z": 22.5
           },
           "yaw": 3.142
         }
@@ -706,32 +706,32 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
   "waypoints": [
     {
       "id": 0,
-      "x": 0.0,
+      "x": -43.0,
       "y": 1.6,
-      "z": 43.0,
+      "z": 0.0,
       "neighbors": [
         1,
         2,
-        3
-      ],
-      "zone": "T"
-    },
-    {
-      "id": 1,
-      "x": -19.0,
-      "y": 1.6,
-      "z": 40.5,
-      "neighbors": [
-        0,
         4
       ],
       "zone": "T"
     },
     {
-      "id": 2,
-      "x": 19.0,
+      "id": 1,
+      "x": -41.5,
       "y": 1.6,
-      "z": 40.5,
+      "z": -12.5,
+      "neighbors": [
+        0,
+        3
+      ],
+      "zone": "T"
+    },
+    {
+      "id": 2,
+      "x": -41.5,
+      "y": 1.6,
+      "z": 12.5,
       "neighbors": [
         0,
         5
@@ -740,97 +740,98 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     },
     {
       "id": 3,
-      "x": 0.0,
+      "x": -33.0,
       "y": 0.8,
-      "z": 31.0,
+      "z": -12.5,
       "neighbors": [
-        0,
+        1,
         6
       ]
     },
     {
       "id": 4,
-      "x": -21.0,
+      "x": -33.0,
       "y": 0.8,
-      "z": 31.0,
+      "z": 0.0,
       "neighbors": [
-        1,
-        15
-      ]
-    },
-    {
-      "id": 5,
-      "x": 21.0,
-      "y": 0.8,
-      "z": 31.0,
-      "neighbors": [
-        2,
-        24
-      ]
-    },
-    {
-      "id": 6,
-      "x": 0.0,
-      "y": 0.0,
-      "z": 22.0,
-      "neighbors": [
-        3,
-        7,
-        8,
-        15,
-        24
-      ]
-    },
-    {
-      "id": 7,
-      "x": -5.5,
-      "y": 0.0,
-      "z": 12.0,
-      "neighbors": [
-        6,
-        8,
-        9
-      ]
-    },
-    {
-      "id": 8,
-      "x": 4.0,
-      "y": 0.0,
-      "z": 10.0,
-      "neighbors": [
-        6,
-        7,
+        0,
         10
       ]
     },
     {
-      "id": 9,
-      "x": -5.5,
-      "y": 0.0,
-      "z": 1.5,
+      "id": 5,
+      "x": -33.0,
+      "y": 0.8,
+      "z": 12.5,
       "neighbors": [
+        2,
+        10,
+        28
+      ]
+    },
+    {
+      "id": 6,
+      "x": -29.0,
+      "y": 0.0,
+      "z": -17.5,
+      "neighbors": [
+        3,
         7,
+        9,
         11
       ]
     },
     {
-      "id": 10,
-      "x": 4.8,
+      "id": 7,
+      "x": -38.0,
       "y": 0.0,
-      "z": 1.5,
+      "z": -27.5,
       "neighbors": [
+        6,
+        8
+      ]
+    },
+    {
+      "id": 8,
+      "x": -27.0,
+      "y": 0.0,
+      "z": -37.0,
+      "neighbors": [
+        7,
+        9
+      ]
+    },
+    {
+      "id": 9,
+      "x": -19.5,
+      "y": 0.0,
+      "z": -26.5,
+      "neighbors": [
+        6,
         8,
+        13,
+        17
+      ]
+    },
+    {
+      "id": 10,
+      "x": -22.0,
+      "y": 0.0,
+      "z": 2.5,
+      "neighbors": [
+        4,
+        5,
         11,
-        27
+        12
       ]
     },
     {
       "id": 11,
-      "x": 0.0,
+      "x": -14.5,
       "y": 0.0,
-      "z": -8.5,
+      "z": -3.5,
       "neighbors": [
-        9,
+        6,
         10,
         12,
         13
@@ -838,267 +839,284 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     },
     {
       "id": 12,
-      "x": -5.5,
+      "x": -11.0,
       "y": 0.0,
-      "z": -14.0,
+      "z": 8.5,
       "neighbors": [
+        10,
         11,
-        13,
         14,
-        21
+        23,
+        30
       ]
     },
     {
       "id": 13,
-      "x": 6.0,
+      "x": 1.5,
       "y": 0.0,
-      "z": -22.0,
+      "z": -7.5,
       "neighbors": [
+        9,
         11,
-        12,
         14,
-        28
+        15,
+        18
       ]
     },
     {
       "id": 14,
-      "x": 0.0,
+      "x": 6.5,
       "y": 0.0,
-      "z": -32.0,
+      "z": 4.5,
       "neighbors": [
         12,
         13,
-        22,
-        32
+        15,
+        25
       ]
     },
     {
       "id": 15,
-      "x": -21.0,
+      "x": 17.0,
       "y": 0.0,
-      "z": 20.5,
+      "z": -4.5,
       "neighbors": [
-        4,
-        6,
-        16,
-        20
+        13,
+        14,
+        16
       ]
     },
     {
       "id": 16,
-      "x": -39.0,
+      "x": 29.0,
       "y": 0.0,
-      "z": 17.0,
+      "z": -3.0,
       "neighbors": [
         15,
-        17
+        34,
+        35
       ]
     },
     {
       "id": 17,
-      "x": -39.5,
-      "y": 0.0,
-      "z": 2.0,
+      "x": -13.0,
+      "y": 0.6,
+      "z": -26.5,
       "neighbors": [
-        16,
-        18,
-        20
+        9,
+        19,
+        21
       ]
     },
     {
       "id": 18,
-      "x": -39.5,
-      "y": 0.0,
-      "z": -15.0,
+      "x": 3.5,
+      "y": 0.6,
+      "z": -13.2,
       "neighbors": [
-        17,
+        13,
         19,
-        21
+        20
       ]
     },
     {
       "id": 19,
-      "x": -39.0,
-      "y": 0.0,
-      "z": -31.0,
+      "x": 5.5,
+      "y": 1.2,
+      "z": -26.5,
       "neighbors": [
+        17,
         18,
-        22,
-        33
-      ]
+        20,
+        21
+      ],
+      "zone": "A"
     },
     {
       "id": 20,
-      "x": -26.5,
-      "y": 0.0,
-      "z": 2.5,
+      "x": 19.5,
+      "y": 1.2,
+      "z": -26.5,
       "neighbors": [
-        15,
-        17,
-        21
-      ]
+        18,
+        19,
+        21,
+        22
+      ],
+      "zone": "A"
     },
     {
       "id": 21,
-      "x": -24.0,
-      "y": 0.0,
-      "z": -15.0,
+      "x": 5.0,
+      "y": 2.8,
+      "z": -38.6,
       "neighbors": [
-        12,
-        18,
-        20,
-        22,
-        23
+        17,
+        19,
+        20
       ],
-      "zone": "B"
+      "zone": "A"
     },
     {
       "id": 22,
-      "x": -24.0,
-      "y": 0.0,
-      "z": -31.5,
+      "x": 28.0,
+      "y": 0.6,
+      "z": -25.5,
       "neighbors": [
-        14,
-        19,
-        21,
-        33
+        20,
+        34
       ]
     },
     {
       "id": 23,
-      "x": -17.0,
-      "y": 2.4,
-      "z": -7.2,
+      "x": -6.5,
+      "y": 0.0,
+      "z": 19.5,
       "neighbors": [
-        21
+        12,
+        24
+      ]
+    },
+    {
+      "id": 24,
+      "x": 4.0,
+      "y": 0.0,
+      "z": 20.0,
+      "neighbors": [
+        23,
+        25
       ],
       "zone": "B"
     },
     {
-      "id": 24,
-      "x": 21.0,
-      "y": 0.0,
-      "z": 20.5,
-      "neighbors": [
-        5,
-        6,
-        25,
-        26
-      ]
-    },
-    {
       "id": 25,
-      "x": 19.5,
+      "x": 11.5,
       "y": 0.0,
-      "z": 8.0,
+      "z": 20.0,
       "neighbors": [
+        14,
         24,
-        27
-      ]
+        26,
+        32
+      ],
+      "zone": "B"
     },
     {
       "id": 26,
-      "x": 38.0,
+      "x": 19.5,
       "y": 0.0,
-      "z": 11.5,
+      "z": 20.0,
       "neighbors": [
-        24,
+        25,
         27
-      ]
+      ],
+      "zone": "B"
     },
     {
       "id": 27,
-      "x": 24.5,
+      "x": 31.0,
       "y": 0.0,
-      "z": -1.5,
+      "z": 19.5,
       "neighbors": [
-        10,
-        25,
         26,
-        29
+        36
       ]
     },
     {
       "id": 28,
-      "x": 25.5,
-      "y": 0.8,
-      "z": -23.0,
+      "x": -34.0,
+      "y": 0.0,
+      "z": 20.5,
       "neighbors": [
-        13,
-        29,
-        30,
-        31
-      ],
-      "zone": "A"
+        5,
+        29
+      ]
     },
     {
       "id": 29,
-      "x": 25.5,
-      "y": 0.8,
-      "z": -13.0,
+      "x": -34.0,
+      "y": -1.6,
+      "z": 36.5,
       "neighbors": [
-        27,
         28,
         31
-      ],
-      "zone": "A"
+      ]
     },
     {
       "id": 30,
-      "x": 25.5,
-      "y": 0.8,
-      "z": -33.0,
+      "x": -13.5,
+      "y": -1.6,
+      "z": 26.5,
       "neighbors": [
-        28,
-        31,
-        34
-      ],
-      "zone": "A"
+        12,
+        31
+      ]
     },
     {
       "id": 31,
-      "x": 37.5,
-      "y": 0.8,
-      "z": -22.5,
+      "x": -13.5,
+      "y": -1.6,
+      "z": 36.5,
       "neighbors": [
-        28,
         29,
-        30
-      ],
-      "zone": "A"
+        30,
+        32
+      ]
     },
     {
       "id": 32,
-      "x": 0.0,
-      "y": 0.0,
-      "z": -42.5,
+      "x": 11.5,
+      "y": -1.6,
+      "z": 36.5,
       "neighbors": [
-        14,
-        33,
-        34
-      ],
-      "zone": "CT"
+        25,
+        31,
+        33
+      ]
     },
     {
       "id": 33,
-      "x": -18.0,
-      "y": 0.0,
-      "z": -42.0,
+      "x": 35.0,
+      "y": -1.6,
+      "z": 36.5,
       "neighbors": [
-        19,
+        32,
+        36
+      ]
+    },
+    {
+      "id": 34,
+      "x": 37.5,
+      "y": 0.0,
+      "z": -25.5,
+      "neighbors": [
+        16,
         22,
-        32
+        35
       ],
       "zone": "CT"
     },
     {
-      "id": 34,
-      "x": 18.0,
+      "id": 35,
+      "x": 41.5,
       "y": 0.0,
-      "z": -42.0,
+      "z": 0.0,
       "neighbors": [
-        30,
-        32
+        16,
+        34,
+        36
+      ],
+      "zone": "CT"
+    },
+    {
+      "id": 36,
+      "x": 38.0,
+      "y": 0.0,
+      "z": 19.5,
+      "neighbors": [
+        27,
+        33,
+        35
       ],
       "zone": "CT"
     }
@@ -1107,39 +1125,39 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
   "props": [],
   "colliders": [
     {
-      "minX": -50.0,
-      "maxX": -48.0,
+      "minX": -56.0,
+      "maxX": -54.0,
       "minY": 0,
       "maxY": 20,
-      "minZ": -58.0,
-      "maxZ": 58.0,
+      "minZ": -48.0,
+      "maxZ": 48.0,
       "kind": "wall"
     },
     {
-      "minX": 48.0,
-      "maxX": 50.0,
+      "minX": 54.0,
+      "maxX": 56.0,
       "minY": 0,
       "maxY": 20,
-      "minZ": -58.0,
-      "maxZ": 58.0,
+      "minZ": -48.0,
+      "maxZ": 48.0,
       "kind": "wall"
     },
     {
-      "minX": -48.0,
-      "maxX": 48.0,
+      "minX": -54.0,
+      "maxX": 54.0,
       "minY": 0,
       "maxY": 20,
-      "minZ": -58.0,
-      "maxZ": -56.0,
+      "minZ": -48.0,
+      "maxZ": -46.0,
       "kind": "wall"
     },
     {
-      "minX": -48.0,
-      "maxX": 48.0,
+      "minX": -54.0,
+      "maxX": 54.0,
       "minY": 0,
       "maxY": 20,
-      "minZ": 56.0,
-      "maxZ": 58.0,
+      "minZ": 46.0,
+      "maxZ": 48.0,
       "kind": "wall"
     }
   ]

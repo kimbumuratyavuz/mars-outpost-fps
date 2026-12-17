@@ -6,10 +6,11 @@ import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { MAP_LIST } from '@shared/mapData';
 import { ALL_WEAPON_IDS, WEAPONS } from '@shared/weapons';
-import type { WeaponId } from '@shared/types';
+import type { TeamId, WeaponId } from '@shared/types';
 
 export interface LoadedAssets {
   characterScene: THREE.Group;
+  agentModels: { alpha: THREE.Group[]; omega: THREE.Group[] };
   characterTexture: THREE.Texture;
   animations: Record<string, THREE.AnimationClip>;
   mapModels: Map<string, THREE.Group>;
@@ -68,7 +69,7 @@ export class AssetLoader {
     weaponTexture.minFilter = THREE.LinearFilter;
     bump('Dokular yüklendi');
 
-    // 2. Load Mannequin character
+    // 2. Load Mannequin character + 6 Stylized Valorant/Fortnite Blender Agents
     const charGltf = await this.gltfLoader.loadAsync('/assets/characters/Mannequin_Medium.glb');
     const characterScene = charGltf.scene;
     characterScene.traverse((obj) => {
@@ -77,7 +78,33 @@ export class AssetLoader {
         obj.receiveShadow = true;
       }
     });
-    bump('Karakter modeli yüklendi');
+    const loadAgent = async (url: string): Promise<THREE.Group | null> => {
+      try {
+        const g = await this.gltfLoader.loadAsync(url);
+        g.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) {
+            o.castShadow = true;
+            o.receiveShadow = true;
+          }
+        });
+        return g.scene;
+      } catch {
+        return null;
+      }
+    };
+    const [a1, a2, a3, o1, o2, o3] = await Promise.all([
+      loadAgent('/assets/characters/agent_alpha_1.glb'),
+      loadAgent('/assets/characters/agent_alpha_2.glb'),
+      loadAgent('/assets/characters/agent_alpha_3.glb'),
+      loadAgent('/assets/characters/agent_omega_1.glb'),
+      loadAgent('/assets/characters/agent_omega_2.glb'),
+      loadAgent('/assets/characters/agent_omega_3.glb'),
+    ]);
+    const agentModels = {
+      alpha: [a1, a2, a3].filter((x): x is THREE.Group => x !== null),
+      omega: [o1, o2, o3].filter((x): x is THREE.Group => x !== null),
+    };
+    bump('Stilize ajan karakterleri yüklendi');
 
     // 3. Load Animation packs
     const animations: Record<string, THREE.AnimationClip> = {};
@@ -159,6 +186,7 @@ export class AssetLoader {
 
     return {
       characterScene,
+      agentModels,
       characterTexture,
       animations,
       mapModels,
@@ -299,6 +327,23 @@ export class AssetLoader {
 
   cloneCharacter(assets: LoadedAssets): THREE.Group {
     return SkeletonUtils.clone(assets.characterScene) as THREE.Group;
+  }
+
+  cloneAgent(
+    assets: LoadedAssets,
+    team: TeamId,
+    playerId: string
+  ): { group: THREE.Group; isStylizedAgent: boolean } {
+    const pool = team === 'alpha' ? assets.agentModels.alpha : assets.agentModels.omega;
+    if (pool.length > 0) {
+      let hash = 0;
+      for (let i = 0; i < playerId.length; i++) {
+        hash = (hash * 31 + playerId.charCodeAt(i)) >>> 0;
+      }
+      const base = pool[hash % pool.length];
+      return { group: SkeletonUtils.clone(base) as THREE.Group, isStylizedAgent: true };
+    }
+    return { group: this.cloneCharacter(assets), isStylizedAgent: false };
   }
 
   cloneWeapon(assets: LoadedAssets, weaponId: WeaponId, targetLength: number): THREE.Group {

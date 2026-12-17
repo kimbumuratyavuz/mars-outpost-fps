@@ -34,6 +34,11 @@ export class GameEngine {
   viewModel: WeaponViewModel | null = null;
 
   private remotePlayers = new Map<string, RemotePlayer>();
+  private menuScene = new THREE.Scene();
+  private menuShowcaseOps: RemotePlayer[] = [];
+  private menuShowcaseBuilt = false;
+  private menuBackdropTex: THREE.Texture | null = null;
+  private menuFloorTex: THREE.Texture | null = null;
   private net: NetworkClient;
   private active = false;
   private rafId = 0;
@@ -114,10 +119,189 @@ export class GameEngine {
       this.assets
     );
     this.viewModel.setWeapon(this.controller.weaponId);
+    this.buildMenuShowcase();
 
-    // Start background menu camera orbit immediately so Mars base is visible behind menus!
+    // Start menu showcase render loop over the single static tactical backdrop
     this.lastFrameAt = performance.now();
     this.loop();
+  }
+
+  private createFallbackBackdropTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 288;
+    const ctx = canvas.getContext('2d')!;
+    const bg = ctx.createLinearGradient(0, 0, 512, 288);
+    bg.addColorStop(0, '#0a121c');
+    bg.addColorStop(0.5, '#132030');
+    bg.addColorStop(1, '#080e16');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 288);
+
+    const teal = ctx.createRadialGradient(355, 132, 10, 355, 132, 195);
+    teal.addColorStop(0, 'rgba(23, 230, 178, 0.24)');
+    teal.addColorStop(1, 'rgba(23, 230, 178, 0)');
+    ctx.fillStyle = teal;
+    ctx.fillRect(0, 0, 512, 288);
+
+    const red = ctx.createRadialGradient(115, 200, 8, 115, 200, 175);
+    red.addColorStop(0, 'rgba(255, 70, 85, 0.16)');
+    red.addColorStop(1, 'rgba(255, 70, 85, 0)');
+    ctx.fillStyle = red;
+    ctx.fillRect(0, 0, 512, 288);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createStageFloorTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 128);
+    grad.addColorStop(0, '#182433');
+    grad.addColorStop(0.65, '#0e1620');
+    grad.addColorStop(1, '#070c12');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    ctx.strokeStyle = 'rgba(130, 175, 205, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(128, 128, 46, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(128, 128, 86, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private buildMenuShowcase(): void {
+    if (this.menuShowcaseBuilt || !this.assets) return;
+    this.menuShowcaseBuilt = true;
+
+    this.menuScene.background = new THREE.Color(0x0b131d);
+
+    const hemi = new THREE.HemisphereLight(0xdceeff, 0x162230, 0.9);
+    this.menuScene.add(hemi);
+
+    const key = new THREE.DirectionalLight(0xfff1dc, 1.7);
+    key.position.set(4.5, 7.5, -5.5);
+    key.castShadow = true;
+    key.shadow.mapSize.width = 1024;
+    key.shadow.mapSize.height = 1024;
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 22;
+    key.shadow.camera.left = -7;
+    key.shadow.camera.right = 7;
+    key.shadow.camera.top = 7;
+    key.shadow.camera.bottom = -7;
+    this.menuScene.add(key);
+
+    const tealRim = new THREE.PointLight(0x2ce8b5, 16, 15, 1.5);
+    tealRim.position.set(-1.6, 3.2, 3.4);
+    this.menuScene.add(tealRim);
+
+    const coralRim = new THREE.PointLight(0xff5c6a, 10, 12, 1.6);
+    coralRim.position.set(3.2, 2.5, 2.2);
+    this.menuScene.add(coralRim);
+
+    this.menuFloorTex = this.createStageFloorTexture();
+    const floor = new THREE.Mesh(
+      new THREE.CylinderGeometry(12, 12, 0.04, 64),
+      new THREE.MeshStandardMaterial({
+        map: this.menuFloorTex,
+        roughness: 0.78,
+        metalness: 0.14,
+      })
+    );
+    floor.position.set(-0.6, -0.02, 0.2);
+    floor.receiveShadow = true;
+    this.menuScene.add(floor);
+
+    const fallbackTex = this.createFallbackBackdropTexture();
+    this.menuBackdropTex = fallbackTex;
+    const backdropMat = new THREE.MeshBasicMaterial({
+      map: fallbackTex,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const backdropMesh = new THREE.Mesh(new THREE.PlaneGeometry(58, 32.6), backdropMat);
+    backdropMesh.position.set(0, 3.2, 10.5);
+    backdropMesh.rotation.y = Math.PI;
+    this.menuScene.add(backdropMesh);
+
+    const texLoader = new THREE.TextureLoader();
+    texLoader.load(
+      '/assets/ui/menu_backdrop.png',
+      (loaded) => {
+        loaded.colorSpace = THREE.SRGBColorSpace;
+        backdropMat.map = loaded;
+        backdropMat.needsUpdate = true;
+        this.menuBackdropTex?.dispose();
+        this.menuBackdropTex = loaded;
+      },
+      undefined,
+      () => {
+        // Keep sleek procedural fallback texture if image is missing
+      }
+    );
+
+    const slots: Array<{
+      id: string;
+      team: TeamId;
+      x: number;
+      z: number;
+      yaw: number;
+      weaponId: 'ar_a' | 'rifle_a' | 'ar_g';
+    }> = [
+      { id: 'menu_0', team: 'omega', x: -0.9, z: -0.45, yaw: -0.05, weaponId: 'ar_a' },
+      { id: 'menu_1', team: 'alpha', x: 0.65, z: 0.35, yaw: 0.22, weaponId: 'rifle_a' },
+      { id: 'menu_2', team: 'omega', x: -2.45, z: 0.35, yaw: -0.22, weaponId: 'ar_g' },
+    ];
+
+    for (const s of slots) {
+      const rp = new RemotePlayer(
+        {
+          id: s.id,
+          nickname: '',
+          team: s.team,
+          isBot: false,
+          x: s.x,
+          y: 0,
+          z: s.z,
+          yaw: s.yaw,
+          pitch: 0,
+          hp: 100,
+          maxHp: 100,
+          alive: true,
+          crouching: false,
+          weaponId: s.weaponId,
+          grenades: 0,
+          canBuyWeapon: false,
+          buyTimeLeftSec: 0,
+          animState: 'idle',
+          respawnSec: 0,
+          kills: 0,
+          deaths: 0,
+          score: 0,
+        },
+        this.assetLoader,
+        this.assets
+      );
+      rp.root.children.forEach((child) => {
+        if (child instanceof THREE.Sprite) {
+          child.visible = false;
+        }
+      });
+      this.menuScene.add(rp.root);
+      this.menuShowcaseOps.push(rp);
+    }
   }
 
   setMap(mapId: MapId): void {
@@ -341,27 +525,35 @@ export class GameEngine {
       }
 
       this.onHudUpdate?.(local, this.latestSnapshot);
+      this.sceneManager.render();
     } else {
-      // Cinematic orbit over the active map while in Home/Lobby screens
-      const angle = now * 0.00012;
-      this.sceneManager.camera.position.set(
-        Math.cos(angle) * 62,
-        36,
-        Math.sin(angle) * 48
-      );
-      this.sceneManager.camera.lookAt(0, 2, 0);
+      // Static tactical studio backdrop + grounded squad showcase (no live 3D map clipping)
+      const t = now * 0.001;
+      const driftX = Math.sin(t * 0.26) * 0.32;
+      const driftY = Math.sin(t * 0.42) * 0.04;
+      this.sceneManager.camera.position.set(-0.35 + driftX, 1.88 + driftY, -6.4);
+      this.sceneManager.camera.lookAt(-0.55 + driftX * 0.2, 1.28, 0.2);
+      for (const op of this.menuShowcaseOps) {
+        op.update(dt);
+      }
       if (this.viewModel) {
         this.viewModel.update(dt, false, false, false, false, false);
       }
+      this.sceneManager.renderer.render(this.menuScene, this.sceneManager.camera);
     }
-
-    this.sceneManager.render();
   };
 
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.sound.stopMapAmbient();
     this.clearRemotePlayers();
+    for (const op of this.menuShowcaseOps) {
+      this.menuScene.remove(op.root);
+      op.dispose();
+    }
+    this.menuShowcaseOps = [];
+    this.menuBackdropTex?.dispose();
+    this.menuFloorTex?.dispose();
     this.controller.dispose();
     this.sceneManager.dispose();
   }

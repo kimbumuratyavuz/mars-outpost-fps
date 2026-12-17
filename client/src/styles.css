@@ -50,6 +50,19 @@ body {
   height: 100%;
 }
 
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 72% 45%, rgba(23, 230, 178, 0.14), transparent 55%),
+    radial-gradient(ellipse at 22% 76%, rgba(255, 70, 85, 0.12), transparent 50%),
+    linear-gradient(135deg, rgba(9, 15, 23, 0.44), rgba(11, 19, 28, 0.28) 55%, rgba(9, 15, 23, 0.54)),
+    url('/assets/ui/menu_backdrop.png') center center / cover no-repeat,
+    linear-gradient(160deg, #0b131d 0%, #111d2c 48%, #091018 100%);
+}
+
 .hidden {
   display: none !important;
 }
@@ -72,13 +85,13 @@ body {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   background:
-    linear-gradient(135deg, rgba(15, 25, 35, 0.82), rgba(15, 25, 35, 0.62) 55%, rgba(255, 70, 85, 0.14)),
+    linear-gradient(135deg, rgba(11, 19, 28, 0.62), rgba(11, 19, 28, 0.36) 55%, rgba(255, 70, 85, 0.10)),
     repeating-linear-gradient(
       90deg,
-      rgba(236, 232, 225, 0.025) 0 1px,
+      rgba(236, 232, 225, 0.02) 0 1px,
       transparent 1px 64px
     );
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(2px);
 }
 
 .overlay > * {

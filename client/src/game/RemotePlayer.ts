@@ -14,6 +14,11 @@ export class RemotePlayer {
   root: THREE.Group;
 
   private model: THREE.Group;
+  private isStylizedAgent = false;
+  private modelBaseScale = CHARACTER_SCALE;
+  private agentBones = new Map<string, { bone: THREE.Object3D; restQuat: THREE.Quaternion }>();
+  private walkPhase = 0;
+  private deathBlend = 0;
   private mixer: THREE.AnimationMixer;
   private actions = new Map<string, THREE.AnimationAction>();
   private currentClip = '';
@@ -86,28 +91,39 @@ export class RemotePlayer {
     this.targetYaw = state.yaw;
     this.targetPitch = state.pitch;
 
-    // Clone rigged KayKit Mannequin_Medium
-    this.model = loader.cloneCharacter(assets);
-    this.model.scale.setScalar(CHARACTER_SCALE);
-    this.applyTeamMaterial(state.team);
+    // Clone stylized Valorant/Fortnite Blender agent (fallback to Mannequin_Medium)
+    const cloned = loader.cloneAgent(assets, state.team, state.id);
+    this.model = cloned.group;
+    this.isStylizedAgent = cloned.isStylizedAgent;
+    this.modelBaseScale = this.isStylizedAgent ? 1.08 : CHARACTER_SCALE;
+    this.model.scale.setScalar(this.modelBaseScale);
+    if (!this.isStylizedAgent) {
+      this.applyTeamMaterial(state.team);
+    }
     this.root.add(this.model);
 
-    // Find bones (GLTFLoader strips '.' -> 'handr' / 'handl')
-    this.handR = this.findBone(this.model, ['handr', 'hand.r', 'hand_r', 'wristr', 'wrist.r'], 'r');
-    this.handL = this.findBone(this.model, ['handl', 'hand.l', 'hand_l', 'wristl', 'wrist.l'], 'l');
+    // Find bones (supports both stylized Blender agents and KayKit Mannequin)
+    this.handR = this.findBone(this.model, ['hand_r', 'handr', 'hand.r', 'wristr', 'wrist.r'], 'r');
+    this.handL = this.findBone(this.model, ['hand_l', 'handl', 'hand.l', 'wristl', 'wrist.l'], 'l');
     this.headBone = this.findNamedBone(this.model, ['head', 'head_end', 'neck']);
-    this.chestBone = this.findNamedBone(this.model, ['chest', 'spine2', 'spine.002', 'spine1', 'spine']);
+    this.chestBone = this.findNamedBone(this.model, ['spine2', 'chest', 'spine.002', 'spine1', 'spine']);
 
-    // Add tactical helmet/visor & vest accents for crisp team silhouette readability
-    this.attachTacticalAccents(state.team);
+    if (this.isStylizedAgent) {
+      this.cacheAgentBones();
+    } else {
+      // Add tactical helmet/visor & vest accents for fallback Mannequin
+      this.attachTacticalAccents(state.team);
+    }
 
     // Keep weaponHolder on root so we align it cleanly between handR & handL every frame
     this.root.add(this.weaponHolder);
 
-    // Setup AnimationMixer with clips
+    // Setup AnimationMixer with clips (used for fallback Mannequin)
     this.mixer = new THREE.AnimationMixer(this.model);
-    for (const [name, clip] of Object.entries(assets.animations)) {
-      this.actions.set(name, this.mixer.clipAction(clip));
+    if (!this.isStylizedAgent) {
+      for (const [name, clip] of Object.entries(assets.animations)) {
+        this.actions.set(name, this.mixer.clipAction(clip));
+      }
     }
 
     // Overhead name & health bar sprite
@@ -130,6 +146,100 @@ export class RemotePlayer {
 
     this.equipWeapon(state.weaponId);
     this.playClip('Ranged_2H_Aiming');
+  }
+
+  private cacheAgentBones(): void {
+    this.agentBones.clear();
+    const names = [
+      'pelvis', 'spine', 'spine2', 'neck', 'head',
+      'arm_u_l', 'arm_l_l', 'hand_l',
+      'arm_u_r', 'arm_l_r', 'hand_r',
+      'leg_u_l', 'leg_l_l', 'foot_l',
+      'leg_u_r', 'leg_l_r', 'foot_r',
+    ];
+    for (const nm of names) {
+      const b = this.model.getObjectByName(nm);
+      if (b) {
+        this.agentBones.set(nm, { bone: b, restQuat: b.quaternion.clone() });
+      }
+    }
+  }
+
+  private setAgentBoneEuler(name: string, rx: number, ry: number, rz: number): void {
+    const entry = this.agentBones.get(name);
+    if (!entry) return;
+    const dq = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+    entry.bone.quaternion.copy(entry.restQuat).multiply(dq);
+  }
+
+  private animateStylizedAgent(dt: number, hspeed: number): void {
+    if (!this.alive) {
+      this.deathBlend = Math.min(1, this.deathBlend + dt * 3.0);
+      const ease = 1 - Math.pow(1 - this.deathBlend, 2.2);
+      this.model.rotation.x = -Math.PI * 0.48 * ease;
+      this.model.position.y = 0.14 * ease;
+      this.setAgentBoneEuler('spine', -0.2 * ease, 0, 0);
+      this.setAgentBoneEuler('arm_u_l', -0.3 * ease, 0, 0.35 * ease);
+      this.setAgentBoneEuler('arm_u_r', -0.25 * ease, 0, -0.35 * ease);
+      this.setAgentBoneEuler('leg_u_l', 0.25 * ease, 0, 0.12 * ease);
+      this.setAgentBoneEuler('leg_l_l', 0.45 * ease, 0, 0);
+      this.setAgentBoneEuler('leg_u_r', -0.15 * ease, 0, -0.12 * ease);
+      this.setAgentBoneEuler('leg_l_r', 0.3 * ease, 0, 0);
+      return;
+    }
+
+    this.deathBlend = Math.max(0, this.deathBlend - dt * 10);
+    const moving = hspeed > 0.35 && this.jumpBlend < 0.5;
+    if (moving) {
+      const rate = this.crouchBlend > 0.4 ? 6.2 : this.sprintBlend > 0.35 ? 11.4 : 8.6;
+      this.walkPhase += dt * rate;
+    }
+
+    const stride = moving ? Math.sin(this.walkPhase) * (0.48 + this.sprintBlend * 0.28 - this.crouchBlend * 0.18) : 0;
+    const kneeL = moving ? Math.max(0, -Math.cos(this.walkPhase)) * 0.65 : 0;
+    const kneeR = moving ? Math.max(0, Math.cos(this.walkPhase)) * 0.65 : 0;
+    const crouchKnee = this.crouchBlend * 0.72 + this.landDip * 1.4;
+    const jumpTuck = this.jumpBlend * 0.55;
+
+    // Legs (walk / sprint / crouch / jump tuck)
+    this.setAgentBoneEuler('leg_u_l', stride - crouchKnee * 0.55 - jumpTuck * 0.7, 0, 0.04);
+    this.setAgentBoneEuler('leg_l_l', kneeL + crouchKnee + jumpTuck * 1.15, 0, 0);
+    this.setAgentBoneEuler('leg_u_r', -stride - crouchKnee * 0.55 - jumpTuck * 0.45, 0, -0.04);
+    this.setAgentBoneEuler('leg_l_r', kneeR + crouchKnee + jumpTuck * 0.85, 0, 0);
+
+    // Torso, breathing, pitch, sprint lean, recoil
+    const breath = Math.sin(this.animT * 2.4) * 0.015;
+    const pitch = Math.max(-0.7, Math.min(0.7, this.targetPitch));
+    this.setAgentBoneEuler('pelvis', this.crouchBlend * 0.12, stride * 0.14, 0);
+    this.setAgentBoneEuler('spine', this.sprintBlend * 0.14 + this.crouchBlend * 0.14 - this.recoilKick * 0.06 + breath, -stride * 0.12, 0);
+    this.setAgentBoneEuler('spine2', -pitch * 0.35 - this.recoilKick * 0.05, 0.08, 0);
+    this.setAgentBoneEuler('head', -pitch * 0.55, -0.06, 0);
+
+    // Tactical weapon holding arms (bring from A-pose forward into aim stance)
+    const cat = this.currentWeaponId ? this.getWeaponCategory(this.currentWeaponId) : 'rifle';
+    const relDip = Math.sin(Math.min(1, this.reloadBlend) * Math.PI) * 0.35;
+    if (cat === 'knife') {
+      const slash = Math.sin(this.knifeSlashT * Math.PI);
+      this.setAgentBoneEuler('arm_u_r', -0.75 - slash * 0.85, 0.25 + slash * 0.5, -0.45);
+      this.setAgentBoneEuler('arm_l_r', -0.55 - slash * 0.35, 0, 0);
+      this.setAgentBoneEuler('arm_u_l', -0.35 + stride * 0.45, -0.15, 0.55);
+      this.setAgentBoneEuler('arm_l_l', -0.35, 0, 0);
+    } else if (cat === 'pistol') {
+      this.setAgentBoneEuler('arm_u_r', -1.25 - pitch * 0.5 - this.recoilKick * 0.14, 0.18, -0.62);
+      this.setAgentBoneEuler('arm_l_r', -0.32, 0, 0);
+      this.setAgentBoneEuler('arm_u_l', -1.18 - pitch * 0.5 + relDip, -0.36, 0.62);
+      this.setAgentBoneEuler('arm_l_l', -0.38 - relDip * 0.6, 0, 0);
+    } else {
+      const sprintCant = this.sprintBlend * 0.32;
+      this.setAgentBoneEuler('arm_u_r', -1.08 - pitch * 0.45 - this.recoilKick * 0.10 + sprintCant, 0.24, -0.58);
+      this.setAgentBoneEuler('arm_l_r', -0.62, 0.18, 0);
+      this.setAgentBoneEuler('arm_u_l', -1.16 - pitch * 0.45 + relDip + sprintCant * 0.5, -0.46, 0.56);
+      this.setAgentBoneEuler('arm_l_l', -0.58 - relDip * 0.8, -0.15, 0);
+    }
+
+    this.model.scale.setScalar(this.modelBaseScale);
+    this.model.rotation.x = 0;
+    this.model.position.y = -(this.crouchBlend * 0.34 + this.landDip * 0.32);
   }
 
   private findBone(
@@ -354,7 +464,9 @@ export class RemotePlayer {
   applySnapshot(state: PlayerNetState, viewerTeam: TeamId): void {
     if (this.team !== state.team) {
       this.team = state.team;
-      this.applyTeamMaterial(state.team);
+      if (!this.isStylizedAgent) {
+        this.applyTeamMaterial(state.team);
+      }
     }
     this.nickname = state.nickname;
     this.hp = state.hp;
@@ -603,35 +715,39 @@ export class RemotePlayer {
         : 0;
     this.sprintBlend += (sprintTarget - this.sprintBlend) * Math.min(1, dt * 9);
 
-    // Smooth visual crouch compression, jump lift & landing compression dip
-    const targetScaleY =
-      CHARACTER_SCALE * (1 - this.crouchBlend * 0.24 - this.landDip * 0.55 + this.jumpBlend * 0.04);
-    this.model.scale.y += (targetScaleY - this.model.scale.y) * Math.min(1, dt * 14);
-    this.model.position.y = -this.landDip * 0.35;
+    if (this.isStylizedAgent) {
+      this.animateStylizedAgent(dt, hspeed);
+    } else {
+      // Smooth visual crouch compression, jump lift & landing compression dip
+      const targetScaleY =
+        this.modelBaseScale * (1 - this.crouchBlend * 0.24 - this.landDip * 0.55 + this.jumpBlend * 0.04);
+      this.model.scale.y += (targetScaleY - this.model.scale.y) * Math.min(1, dt * 14);
+      this.model.position.y = -this.landDip * 0.35;
 
-    // Subtle forward sprint lean & shoot recoil kickback on upper body silhouette
-    const targetLeanX = this.alive
-      ? this.sprintBlend * 0.13 + this.crouchBlend * 0.06 - this.recoilKick * 0.055
-      : 0;
-    this.model.rotation.x += (targetLeanX - this.model.rotation.x) * Math.min(1, dt * 12);
+      // Subtle forward sprint lean & shoot recoil kickback on upper body silhouette
+      const targetLeanX = this.alive
+        ? this.sprintBlend * 0.13 + this.crouchBlend * 0.06 - this.recoilKick * 0.055
+        : 0;
+      this.model.rotation.x += (targetLeanX - this.model.rotation.x) * Math.min(1, dt * 12);
 
-    // Scale locomotion playback cadence cleanly with actual movement speed
-    const activeAction = this.actions.get(this.currentClip);
-    if (activeAction && this.alive) {
-      if (
-        this.currentClip === 'Running_HoldingRifle' ||
-        this.currentClip === 'Running_A' ||
-        this.currentClip === 'Running_Strafe_Left' ||
-        this.currentClip === 'Running_Strafe_Right' ||
-        this.currentClip === 'Walking_Backwards'
-      ) {
-        activeAction.timeScale = Math.max(0.7, Math.min(1.42, hspeed / 5.4));
-      } else {
-        activeAction.timeScale = 1.0;
+      // Scale locomotion playback cadence cleanly with actual movement speed
+      const activeAction = this.actions.get(this.currentClip);
+      if (activeAction && this.alive) {
+        if (
+          this.currentClip === 'Running_HoldingRifle' ||
+          this.currentClip === 'Running_A' ||
+          this.currentClip === 'Running_Strafe_Left' ||
+          this.currentClip === 'Running_Strafe_Right' ||
+          this.currentClip === 'Walking_Backwards'
+        ) {
+          activeAction.timeScale = Math.max(0.7, Math.min(1.42, hspeed / 5.4));
+        } else {
+          activeAction.timeScale = 1.0;
+        }
       }
-    }
 
-    this.mixer.update(dt);
+      this.mixer.update(dt);
+    }
     this.updateWeaponAlignment();
   }
 

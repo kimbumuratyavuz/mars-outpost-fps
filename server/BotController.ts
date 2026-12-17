@@ -159,10 +159,21 @@ function canBotStepTo(
   const midX = (fromX + x) * 0.5;
   const midZ = (fromZ + z) * 0.5;
   if (isMapBlocked(mapId, midX, midZ) || isMapBlocked(mapId, x, z)) return null;
+  const midFy = sampleMapFloorY(mapId, midX, midZ);
+  if (midFy === null || midFy > curY + 0.65 || curY - midFy > 2.4) return null;
   const fy = sampleMapFloorY(mapId, x, z);
   if (fy === null) return null;
-  if (fy > curY + 1.1) return null;
+  if (fy > curY + 0.65) return null;
+  if (curY - fy > 2.4) return null;
   return fy;
+}
+
+function snapBotToFloor(bot: BotEntity, mapId: string): void {
+  if (!hasGrid(mapId)) return;
+  const fy = sampleMapFloorY(mapId, bot.pos.x, bot.pos.z);
+  if (fy !== null) {
+    bot.pos.y = fy;
+  }
 }
 
 function isSmokeBlockingRay(
@@ -212,6 +223,7 @@ export function stepBotAI(
     bot.bombAction = false;
     return;
   }
+  snapBotToFloor(bot, mapId);
   bot.bombAction = false;
   if (!canMoveAndShoot) {
     bot.animState = 'idle';
@@ -321,6 +333,7 @@ export function stepBotAI(
         bot.strafeDir = -bot.strafeDir;
       }
       resolvePlayerCollision(bot.pos, false, undefined, mapId);
+      snapBotToFloor(bot, mapId);
     }
 
     const minIntervalMs = Math.max((60_000 / weapon.fireRateRpm) * 1.9, 230);
@@ -388,6 +401,7 @@ export function stepBotAI(
           bot.pos.y = fy;
         }
         resolvePlayerCollision(bot.pos, false, undefined, mapId);
+        snapBotToFloor(bot, mapId);
         bot.animState = 'run';
         return;
       }
@@ -455,6 +469,7 @@ export function stepBotAI(
         bot.pos.y = uy;
       }
       resolvePlayerCollision(bot.pos, false, undefined, mapId);
+      snapBotToFloor(bot, mapId);
       moved = true;
     } else {
       const wp = waypoints.find((w) => w.id === bot.path[0]) ?? waypoints[bot.path[0]];
@@ -521,6 +536,7 @@ export function stepBotAI(
             }
           }
           resolvePlayerCollision(bot.pos, false, undefined, mapId);
+          snapBotToFloor(bot, mapId);
           moved = true;
         }
       }

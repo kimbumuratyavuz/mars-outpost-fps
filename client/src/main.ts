@@ -217,6 +217,10 @@ function showScreen(screen: 'loading' | 'home' | 'lobby' | 'game' | 'end'): void
   $('lobby-screen').classList.toggle('visible', screen === 'lobby');
   $('hud-layer').classList.toggle('hidden', screen !== 'game');
   $('match-end-screen').classList.toggle('visible', screen === 'end');
+  const menuBg = document.getElementById('menu-backdrop');
+  if (menuBg) {
+    menuBg.classList.toggle('hidden', screen !== 'loading');
+  }
 
   if (screen === 'game') {
     if (!weaponShopOpen && !scoreboardOpen) {
@@ -1195,18 +1199,16 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // Live 3D map preview when changing map selector or map cards on Home screen
+  // Keep map selection cleanly inside Create Room without swapping the static menu backdrop
   const selectCreateMap = (mapId: MapId) => {
     const sel = $<HTMLSelectElement>('create-map');
     if (sel) sel.value = mapId;
     syncCreateMapCards(mapId);
-    engine.setMap(mapId);
   };
   renderCreateMapCards(selectCreateMap);
   $<HTMLSelectElement>('create-map').addEventListener('change', (e) => {
     const mapId = (e.target as HTMLSelectElement).value as MapId;
     syncCreateMapCards(mapId);
-    engine.setMap(mapId);
   });
 
   // Wire Home Buttons
