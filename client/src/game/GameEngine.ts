@@ -307,6 +307,10 @@ export class GameEngine {
   setMap(mapId: MapId): void {
     this.currentMapId = mapId;
     this.controller.mapId = mapId;
+    const scaleMult = mapId === 'de_dust2' ? 1.1 : 1.0;
+    for (const rp of this.remotePlayers.values()) {
+      rp.setMapScaleMult(scaleMult);
+    }
     if (this.assets) {
       this.sceneManager.buildMap(this.assets, mapId);
     }
@@ -382,6 +386,7 @@ export class GameEngine {
       let rp = this.remotePlayers.get(p.id);
       if (!rp && this.assets) {
         rp = new RemotePlayer(p, this.assetLoader, this.assets);
+        rp.setMapScaleMult(this.currentMapId === 'de_dust2' ? 1.1 : 1.0);
         this.sceneManager.scene.add(rp.root);
         this.remotePlayers.set(p.id, rp);
       }

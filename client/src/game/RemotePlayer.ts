@@ -17,6 +17,7 @@ export class RemotePlayer {
   private isStylizedAgent = false;
   private hasMixamoAnims = false;
   private modelBaseScale = CHARACTER_SCALE;
+  private mapScaleMult = 1.0;
   private modelBaseY = 0;
   private agentBones = new Map<string, { bone: THREE.Object3D; restQuat: THREE.Quaternion }>();
   private walkPhase = 0;
@@ -231,9 +232,14 @@ export class RemotePlayer {
     entry.bone.quaternion.copy(entry.restQuat).multiply(dq);
   }
 
+  setMapScaleMult(mult: number): void {
+    this.mapScaleMult = mult;
+    this.model.scale.setScalar(this.modelBaseScale * this.mapScaleMult);
+  }
+
   private animateStylizedAgent(dt: number, hspeed: number): void {
     if (this.hasMixamoAnims) {
-      this.model.scale.setScalar(this.modelBaseScale);
+      this.model.scale.setScalar(this.modelBaseScale * this.mapScaleMult);
       this.model.rotation.x = 0;
 
       if (!this.alive || this.netAnimState === 'death') {
