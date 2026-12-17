@@ -87,6 +87,7 @@ export class AssetLoader {
             o.receiveShadow = true;
           }
         });
+        g.scene.userData.animations = g.animations ?? [];
         return g.scene;
       } catch {
         return null;
@@ -332,7 +333,7 @@ export class AssetLoader {
     assets: LoadedAssets,
     team: TeamId,
     playerId: string
-  ): { group: THREE.Group; isStylizedAgent: boolean } {
+  ): { group: THREE.Group; isStylizedAgent: boolean; animations: THREE.AnimationClip[] } {
     const pool = team === 'alpha' ? assets.agentModels.alpha : assets.agentModels.omega;
     if (pool.length > 0) {
       let hash = 0;
@@ -340,9 +341,10 @@ export class AssetLoader {
         hash = (hash * 31 + playerId.charCodeAt(i)) >>> 0;
       }
       const base = pool[hash % pool.length];
-      return { group: SkeletonUtils.clone(base) as THREE.Group, isStylizedAgent: true };
+      const animations = (base.userData.animations as THREE.AnimationClip[] | undefined) ?? [];
+      return { group: SkeletonUtils.clone(base) as THREE.Group, isStylizedAgent: true, animations };
     }
-    return { group: this.cloneCharacter(assets), isStylizedAgent: false };
+    return { group: this.cloneCharacter(assets), isStylizedAgent: false, animations: [] };
   }
 
   cloneWeapon(assets: LoadedAssets, weaponId: WeaponId, targetLength: number): THREE.Group {

@@ -15,6 +15,7 @@ export class RemotePlayer {
 
   private model: THREE.Group;
   private isStylizedAgent = false;
+  private hasMixamoAnims = false;
   private modelBaseScale = CHARACTER_SCALE;
   private modelBaseY = 0;
   private agentBones = new Map<string, { bone: THREE.Object3D; restQuat: THREE.Quaternion }>();
@@ -124,9 +125,21 @@ export class RemotePlayer {
     // Keep weaponHolder on root so we align it cleanly between handR & handL every frame
     this.root.add(this.weaponHolder);
 
-    // Setup AnimationMixer with clips (used for fallback Mannequin)
+    // Setup AnimationMixer with clips (Mixamo embedded clips on realistic CS models, or KayKit fallback)
     this.mixer = new THREE.AnimationMixer(this.model);
-    if (!this.isStylizedAgent) {
+    if (this.isStylizedAgent && cloned.animations.length > 0) {
+      for (const clip of cloned.animations) {
+        const act = this.mixer.clipAction(clip);
+        if (clip.name === 'Walking_To_Dying') {
+          act.setLoop(THREE.LoopOnce, 1);
+          act.clampWhenFinished = true;
+        } else {
+          act.setLoop(THREE.LoopRepeat, Infinity);
+        }
+        this.actions.set(clip.name, act);
+      }
+      this.hasMixamoAnims = this.actions.has('Walk_Forward');
+    } else if (!this.isStylizedAgent) {
       for (const [name, clip] of Object.entries(assets.animations)) {
         this.actions.set(name, this.mixer.clipAction(clip));
       }
@@ -151,7 +164,7 @@ export class RemotePlayer {
     this.root.add(this.labelSprite);
 
     this.equipWeapon(state.weaponId);
-    this.playClip('Ranged_2H_Aiming');
+    this.playClip(this.hasMixamoAnims ? 'Idle_Stand' : 'Ranged_2H_Aiming');
   }
 
   private findCsBone(patterns: string[]): THREE.Object3D | null {
@@ -219,6 +232,85 @@ export class RemotePlayer {
   }
 
   private animateStylizedAgent(dt: number, hspeed: number): void {
+    if (this.hasMixamoAnims) {
+      this.model.scale.setScalar(this.modelBaseScale);
+      this.model.rotation.x = 0;
+
+      if (!this.alive || this.netAnimState === 'death') {
+        this.model.position.y = this.modelBaseY;
+        this.playClip('Walking_To_Dying');
+        const deathAct = this.actions.get('Walking_To_Dying');
+        if (deathAct) deathAct.timeScale = 1.25;
+        this.mixer.update(dt);
+        return;
+      }
+
+      const wantCrouch =
+        this.crouching ||
+        this.netAnimState === 'crouch' ||
+        this.netAnimState === 'plant' ||
+        this.netAnimState === 'defuse';
+      const moving = hspeed > 0.32 && this.jumpBlend < 0.5;
+      const curYaw = this.root.rotation.y - Math.PI;
+      const fwdX = -Math.sin(curYaw);
+      const fwdZ = -Math.cos(curYaw);
+      const rightX = Math.cos(curYaw);
+      const rightZ = -Math.sin(curYaw);
+      const fwdDot = hspeed > 0.1 ? (this.smoothedVel.x * fwdX + this.smoothedVel.z * fwdZ) / hspeed : 0;
+      const rightDot = hspeed > 0.1 ? (this.smoothedVel.x * rightX + this.smoothedVel.z * rightZ) / hspeed : 0;
+      const cat = this.currentWeaponId ? this.getWeaponCategory(this.currentWeaponId) : 'rifle';
+      const isPistol = cat === 'pistol';
+
+      let wantClip = 'Idle_Stand';
+      let wantSpeed = 0.85;
+
+      if (wantCrouch) {
+        if (moving) {
+          wantSpeed = Math.max(0.72, Math.min(1.48, hspeed / 2.25));
+          if (Math.abs(rightDot) > 0.56 && Math.abs(fwdDot) < 0.62) {
+            wantClip = rightDot > 0 ? 'Walk_Crouching_Right' : 'Walk_Crouching_Left';
+          } else if (fwdDot < -0.28) {
+            wantClip = 'Walk_Crouching_Backward';
+          } else {
+            wantClip = 'Walk_Crouching_Forward';
+          }
+        } else {
+          wantClip = 'Idle_Crouch';
+          wantSpeed = 0.85;
+        }
+      } else if (moving) {
+        if (fwdDot < -0.28) {
+          wantSpeed = Math.max(0.78, Math.min(1.55, hspeed / 3.1));
+          if (rightDot > 0.36) wantClip = 'Walk_Backward_Right';
+          else if (rightDot < -0.36) wantClip = 'Walk_Backward_Left';
+          else wantClip = 'Walking_Backwards';
+        } else if (Math.abs(rightDot) > 0.68 && Math.abs(fwdDot) < 0.45) {
+          wantSpeed = Math.max(0.80, Math.min(1.50, hspeed / 3.0));
+          wantClip = rightDot > 0 ? 'Walk_Backward_Right' : 'Walk_Backward_Left';
+        } else if (isPistol) {
+          wantClip = 'Pistol_Walk';
+          wantSpeed = Math.max(0.78, Math.min(1.62, hspeed / 3.15));
+        } else if (hspeed > 4.5 || this.sprintBlend > 0.28) {
+          wantClip = 'Walk_Forward';
+          wantSpeed = Math.max(0.92, Math.min(1.75, hspeed / 3.05));
+        } else {
+          wantClip = 'Walking';
+          wantSpeed = Math.max(0.78, Math.min(1.42, hspeed / 2.85));
+        }
+      }
+
+      if (!this.actions.has(wantClip)) {
+        wantClip = 'Idle_Stand';
+      }
+      this.playClip(wantClip);
+      const act = this.actions.get(wantClip);
+      if (act) act.timeScale = wantSpeed;
+
+      this.model.position.y = this.modelBaseY - this.landDip * 0.35;
+      this.mixer.update(dt);
+      return;
+    }
+
     if (!this.alive) {
       this.deathBlend = Math.min(1, this.deathBlend + dt * 3.0);
       const ease = 1 - Math.pow(1 - this.deathBlend, 2.2);
