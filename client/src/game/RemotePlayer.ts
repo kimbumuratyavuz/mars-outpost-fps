@@ -217,7 +217,7 @@ export class RemotePlayer {
     this.model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.model);
     const height = Math.max(0.1, box.max.y - box.min.y);
-    const targetH = 1.96;
+    const targetH = 1.82;
     this.modelBaseScale = targetH / height;
     this.modelBaseY = -box.min.y * this.modelBaseScale;
     this.model.scale.setScalar(this.modelBaseScale);
