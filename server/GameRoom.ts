@@ -2452,6 +2452,7 @@ export class GameRoom {
       );
       p.yaw = p.botAI.yaw;
       p.pitch = p.botAI.pitch;
+      p.crouching = !!p.botAI.crouching;
       p.animState = p.botAI.animState;
       p.bombAction = !!p.botAI.bombAction;
     }

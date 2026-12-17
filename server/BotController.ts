@@ -36,6 +36,8 @@ export interface BotEntity {
   nextDecisionAt: number;
   blindUntil?: number;
   bombAction?: boolean;
+  crouching?: boolean;
+  ambushPos?: Vec3 | null;
 }
 
 export interface EnemyPerception {
@@ -51,6 +53,7 @@ export interface BombInfoForBot {
   siteId: string;
   pos: Vec3;
   targetSite?: string;
+  actionType?: string;
 }
 
 function findNearestWaypoint(waypoints: Waypoint[], x: number, z: number): number {
@@ -105,13 +108,121 @@ function bfsPath(waypoints: Waypoint[], startId: number, goalId: number): number
   return path;
 }
 
+const activeAmbushSpots = new Map<string, Vec3>();
+
+function pickPostPlantAmbushSpot(
+  bot: BotEntity,
+  bpos: Vec3,
+  waypoints: Waypoint[],
+  mapId: MapId
+): { pos: Vec3; wpId: number } | null {
+  const claimedSpots: Vec3[] = [];
+  const claimedAngles: number[] = [];
+  for (const [otherId, sp] of activeAmbushSpots.entries()) {
+    if (otherId === bot.id) continue;
+    if (Math.hypot(sp.x - bpos.x, sp.z - bpos.z) <= 28) {
+      claimedSpots.push(sp);
+      claimedAngles.push(Math.atan2(sp.z - bpos.z, sp.x - bpos.x));
+    }
+  }
+
+  const candidates: Vec3[] = [];
+  for (const wp of waypoints) {
+    const d = Math.hypot(wp.x - bpos.x, wp.z - bpos.z);
+    if (d >= 7.0 && d <= 25.0) {
+      if (hasGrid(mapId) && isMapBlocked(mapId, wp.x, wp.z)) continue;
+      const fy = hasGrid(mapId) ? sampleMapFloorY(mapId, wp.x, wp.z) : (wp.y ?? bpos.y);
+      if (fy !== null) candidates.push({ x: wp.x, y: fy, z: wp.z });
+    }
+  }
+
+  // Probe radial off-angle ambush spots around the bomb at 9.5m, 13.5m, 17.5m
+  let seed = 0;
+  for (let i = 0; i < bot.id.length; i++) seed = (seed * 31 + bot.id.charCodeAt(i)) & 0xffff;
+  for (const ringR of [9.5, 13.5, 17.5]) {
+    for (let k = 0; k < 12; k++) {
+      const ang = (k * Math.PI * 2) / 12 + (seed % 7) * 0.08;
+      const cx = bpos.x + Math.cos(ang) * ringR;
+      const cz = bpos.z + Math.sin(ang) * ringR;
+      if (hasGrid(mapId) && isMapBlocked(mapId, cx, cz)) continue;
+      const fy = hasGrid(mapId) ? sampleMapFloorY(mapId, cx, cz) : bpos.y;
+      if (fy !== null && Math.abs(fy - bpos.y) <= 3.5) {
+        candidates.push({ x: cx, y: fy, z: cz });
+      }
+    }
+  }
+
+  const bombTarget: Vec3 = { x: bpos.x, y: bpos.y + 0.95, z: bpos.z };
+  let bestPos: Vec3 | null = null;
+  let bestScore = -1e9;
+
+  for (const cand of candidates) {
+    const dist = Math.hypot(cand.x - bpos.x, cand.z - bpos.z);
+    if (dist < 6.8 || dist > 26.0) continue;
+
+    const crouchEye: Vec3 = { x: cand.x, y: cand.y + 1.05, z: cand.z };
+    const standEye: Vec3 = { x: cand.x, y: cand.y + PLAYER_EYE_HEIGHT, z: cand.z };
+    const losCrouch = hasLineOfSight(crouchEye, bombTarget, mapId);
+    const losStand = losCrouch || hasLineOfSight(standEye, bombTarget, mapId);
+
+    let sc = 0;
+    if (losCrouch) sc += 22.0;
+    else if (losStand) sc += 15.0;
+    else sc -= 8.0;
+
+    // Sweet-spot ambush range (never hug right next to the bomb!)
+    if (dist >= 9.5 && dist <= 18.5) sc += 7.0;
+    else if (dist < 8.5) sc -= 6.0;
+
+    // High-ground advantage (Heaven, Catwalk, Hookah, Gallery)
+    if (cand.y >= bpos.y + 0.7) sc += 6.5;
+
+    // Hard cover check on 1m grid: reward spots right beside a wall/crate/pillar
+    if (hasGrid(mapId)) {
+      let coverCells = 0;
+      for (let d = 0; d < 6; d++) {
+        const ca = (d * Math.PI * 2) / 6;
+        if (isMapBlocked(mapId, cand.x + Math.cos(ca) * 1.6, cand.z + Math.sin(ca) * 1.6)) {
+          coverCells++;
+        }
+      }
+      if (coverCells >= 1 && coverCells <= 4) sc += 10.5;
+      else if (coverCells >= 5) sc -= 5.0;
+    }
+
+    // Multi-angle crossfire spread across Alpha teammates
+    const myAng = Math.atan2(cand.z - bpos.z, cand.x - bpos.x);
+    for (let i = 0; i < claimedSpots.length; i++) {
+      const ad = Math.hypot(cand.x - claimedSpots[i].x, cand.z - claimedSpots[i].z);
+      if (ad < 8.0) sc -= (8.0 - ad) * 3.2;
+      let aDiff = myAng - claimedAngles[i];
+      while (aDiff > Math.PI) aDiff -= Math.PI * 2;
+      while (aDiff < -Math.PI) aDiff += Math.PI * 2;
+      if (Math.abs(aDiff) > 0.85) sc += 4.5;
+    }
+
+    sc -= Math.hypot(cand.x - bot.pos.x, cand.z - bot.pos.z) * 0.14;
+    sc += Math.random() * 2.5;
+
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestPos = cand;
+    }
+  }
+
+  if (!bestPos) return null;
+  activeAmbushSpots.set(bot.id, bestPos);
+  return { pos: bestPos, wpId: findNearestWaypoint(waypoints, bestPos.x, bestPos.z) };
+}
+
 function pickGoalWaypoint(
   waypoints: Waypoint[],
   bot: BotEntity,
   mode: GameMode,
   zones: CaptureZoneState[],
   enemies: EnemyPerception[],
-  bomb?: BombInfoForBot
+  bomb?: BombInfoForBot,
+  mapId: MapId = DEFAULT_MAP_ID
 ): number {
   if (mode === 'bomb' && bomb) {
     if (bomb.status === 'planted') {
@@ -120,10 +231,19 @@ function pickGoalWaypoint(
         if (siteWp) return siteWp.id;
         return findNearestWaypoint(waypoints, bomb.pos.x, bomb.pos.z);
       } else {
-        // Alpha guards defensive perimeter (4m - 13.5m) around planted C4
+        // Alpha sets up crossfire ambush spots (7.5m - 24m) around planted C4 — never hugging the bomb!
+        if (!bot.ambushPos || Math.hypot(bot.ambushPos.x - bomb.pos.x, bot.ambushPos.z - bomb.pos.z) > 26) {
+          const picked = pickPostPlantAmbushSpot(bot, bomb.pos, waypoints, mapId);
+          if (picked) {
+            bot.ambushPos = picked.pos;
+            return picked.wpId;
+          }
+        } else {
+          return findNearestWaypoint(waypoints, bot.ambushPos.x, bot.ambushPos.z);
+        }
         const guardCandidates = waypoints.filter((w) => {
           const d = Math.hypot(w.x - bomb.pos.x, w.z - bomb.pos.z);
-          return d >= 4.0 && d <= 13.5;
+          return d >= 7.5 && d <= 22.0;
         });
         if (guardCandidates.length > 0) {
           return guardCandidates[Math.floor(Math.random() * guardCandidates.length)].id;
@@ -406,25 +526,112 @@ export function stepBotAI(
         return;
       }
     } else if (bot.team === 'alpha') {
-      if (bdist >= 4.2 && bdist <= 9.2 && hasLineOfSight(eyePos, { x: bomb.pos.x, y: bomb.pos.y + 0.5, z: bomb.pos.z }, mapId)) {
+      // Alpha post-plant ambush AI: move to cover/crossfire ambush spot, crouch & pre-aim bomb,
+      // and aggressively swing out if Omega starts defusing!
+      const beingDefused = bomb.actionType === 'defuse';
+      const bombAim: Vec3 = { x: bomb.pos.x, y: bomb.pos.y + 0.9, z: bomb.pos.z };
+      const crouchEye: Vec3 = { x: bot.pos.x, y: bot.pos.y + 1.05, z: bot.pos.z };
+      const hasBombLos =
+        hasLineOfSight(crouchEye, bombAim, mapId) || hasLineOfSight(eyePos, bombAim, mapId);
+
+      if (!bot.ambushPos) {
+        const picked = pickPostPlantAmbushSpot(bot, bomb.pos, waypoints, mapId);
+        if (picked) bot.ambushPos = picked.pos;
+      }
+
+      // If Omega starts defusing and we lack LOS from our hideout, swing aggressively toward C4!
+      if (beingDefused && !hasBombLos && bdist > 3.5 && bdist < 20.0) {
+        bot.crouching = false;
         const dir2x = bdx / Math.max(0.01, bdist);
         const dir2z = bdz / Math.max(0.01, bdist);
         const tyaw = Math.atan2(-dir2x, -dir2z);
         let dYaw = tyaw - bot.yaw;
         while (dYaw > Math.PI) dYaw -= Math.PI * 2;
         while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-        bot.yaw += dYaw * Math.min(1, dt * 5.0);
-        bot.animState = 'idle';
+        bot.yaw += dYaw * Math.min(1, dt * 9.0);
+        const nx = bot.pos.x + dir2x * moveSpeed * dt;
+        const nz = bot.pos.z + dir2z * moveSpeed * dt;
+        const fy = canBotStepTo(mapId, bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
+        if (fy !== null) {
+          bot.pos.x = nx;
+          bot.pos.z = nz;
+          bot.pos.y = fy;
+        }
+        resolvePlayerCollision(bot.pos, false, undefined, mapId);
+        snapBotToFloor(bot, mapId);
+        bot.animState = 'run';
+        return;
+      }
+
+      if (bot.ambushPos) {
+        const adx = bot.ambushPos.x - bot.pos.x;
+        const adz = bot.ambushPos.z - bot.pos.z;
+        const ambDist = Math.hypot(adx, adz);
+        if (ambDist <= 1.9 && bdist >= 6.5) {
+          // Seated in ambush spot: crouch silently & hold angle on bomb with subtle scan sweep
+          const dir2x = bdx / Math.max(0.01, bdist);
+          const dir2z = bdz / Math.max(0.01, bdist);
+          const sweep = beingDefused ? 0 : Math.sin(now * 0.00115 + bot.id.length) * 0.24;
+          const tyaw = Math.atan2(-dir2x, -dir2z) + sweep;
+          let dYaw = tyaw - bot.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          bot.yaw += dYaw * Math.min(1, dt * 7.5);
+          const aimDy = bomb.pos.y + 0.85 - (bot.pos.y + 1.05);
+          bot.pitch += (Math.max(-0.65, Math.min(0.65, Math.atan2(aimDy, Math.max(1, bdist)))) - bot.pitch) * Math.min(1, dt * 6);
+          bot.crouching = true;
+          bot.animState = 'crouch';
+          return;
+        } else if (
+          ambDist <= 11.0 &&
+          hasLineOfSight(eyePos, { x: bot.ambushPos.x, y: bot.ambushPos.y + 1.0, z: bot.ambushPos.z }, mapId)
+        ) {
+          // Rotate briskly into ambush cover
+          bot.crouching = false;
+          const dir2x = adx / Math.max(0.01, ambDist);
+          const dir2z = adz / Math.max(0.01, ambDist);
+          const tyaw = Math.atan2(-dir2x, -dir2z);
+          let dYaw = tyaw - bot.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          bot.yaw += dYaw * Math.min(1, dt * 8.0);
+          const nx = bot.pos.x + dir2x * moveSpeed * dt;
+          const nz = bot.pos.z + dir2z * moveSpeed * dt;
+          const fy = canBotStepTo(mapId, bot.pos.x, bot.pos.z, nx, nz, bot.pos.y);
+          if (fy !== null) {
+            bot.pos.x = nx;
+            bot.pos.z = nz;
+            bot.pos.y = fy;
+          }
+          resolvePlayerCollision(bot.pos, false, undefined, mapId);
+          snapBotToFloor(bot, mapId);
+          bot.animState = 'run';
+          return;
+        }
+      } else if (bdist >= 8.0 && bdist <= 19.0 && hasBombLos) {
+        const dir2x = bdx / Math.max(0.01, bdist);
+        const dir2z = bdz / Math.max(0.01, bdist);
+        const tyaw = Math.atan2(-dir2x, -dir2z);
+        let dYaw = tyaw - bot.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        bot.yaw += dYaw * Math.min(1, dt * 6.0);
+        bot.crouching = true;
+        bot.animState = 'crouch';
         return;
       }
     }
+  } else {
+    bot.ambushPos = null;
+    bot.crouching = false;
+    activeAmbushSpots.delete(bot.id);
   }
 
   if (bot.path.length === 0 || now > bot.nextDecisionAt) {
     const startWp = findNearestWaypoint(waypoints, bot.pos.x, bot.pos.z);
-    const goalWp = pickGoalWaypoint(waypoints, bot, mode, zones, allPlayers, bomb);
+    const goalWp = pickGoalWaypoint(waypoints, bot, mode, zones, allPlayers, bomb, mapId);
     bot.path = bfsPath(waypoints, startWp, goalWp);
-    bot.nextDecisionAt = now + (mode === 'bomb' && bomb?.status === 'planted' ? 2800 : 7000 + Math.random() * 5000);
+    bot.nextDecisionAt = now + (mode === 'bomb' && bomb?.status === 'planted' ? 3500 : 7000 + Math.random() * 5000);
   }
 
   if (bot.path.length > 0) {
