@@ -94,18 +94,9 @@ export class SoundManager {
     return this.ctx;
   }
 
-  setMapAmbient(ambientKey: string): void {
-    const key =
-      ambientKey === 'city_night' || ambientKey === 'mountain_breeze' || ambientKey === 'wind_warm'
-        ? ambientKey
-        : 'wind_warm';
-    this.wantedAmbientKey = key;
-    if (this.ctx && this.ctx.state !== 'closed') {
-      if (this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
-      this.startAmbientInternal(this.ctx, key);
-    }
+  setMapAmbient(_ambientKey: string): void {
+    // Ambient wind/city sounds disabled across all maps
+    this.stopMapAmbient();
   }
 
   stopMapAmbient(): void {
