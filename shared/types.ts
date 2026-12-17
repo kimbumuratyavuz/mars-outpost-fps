@@ -24,6 +24,7 @@ export type GrenadeType = 'he' | 'smoke' | 'flash';
 
 export type AnimState =
   | 'idle'
+  | 'walk'
   | 'run'
   | 'strafe_left'
   | 'strafe_right'
@@ -31,7 +32,10 @@ export type AnimState =
   | 'crouch'
   | 'jump'
   | 'shoot'
+  | 'knife'
   | 'reload'
+  | 'switch'
+  | 'throw'
   | 'plant'
   | 'defuse'
   | 'death';

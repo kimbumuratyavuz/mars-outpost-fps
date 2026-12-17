@@ -81,6 +81,9 @@ export class PlayerController {
   private eyeHeight = PLAYER_EYE_HEIGHT;
   private footstepAccum = 0;
   private shootAnimUntil = 0;
+  private switchAnimUntil = 0;
+  private throwAnimUntil = 0;
+  private knifeAnimUntil = 0;
   private camera: THREE.PerspectiveCamera;
   private domElement: HTMLElement;
   private sound: SoundManager;
@@ -226,6 +229,7 @@ export class PlayerController {
         y: this.pos.y + this.eyeHeight,
         z: this.pos.z,
       };
+      this.throwAnimUntil = performance.now() + 550;
       this.onThrowGrenade?.(origin, this.getForwardDir());
     }
   }
@@ -313,6 +317,7 @@ export class PlayerController {
         y: this.pos.y + this.eyeHeight,
         z: this.pos.z,
       };
+      this.throwAnimUntil = performance.now() + 550;
       this.onThrowGrenade?.(origin, this.getForwardDir());
     } else if (e.code === 'KeyF' && !e.repeat && this.alive) {
       this.onPickupWeapon?.();
@@ -382,6 +387,7 @@ export class PlayerController {
     if (this.weaponId === id) return;
     this.weaponId = id;
     this.reloadingUntil = 0;
+    this.switchAnimUntil = performance.now() + 420;
     if (this.ammoByWeapon[id] === undefined) {
       this.ammoByWeapon[id] = WEAPONS[id].magSize;
     }
@@ -514,7 +520,10 @@ export class PlayerController {
             this.ammoByWeapon[this.weaponId] = ammo - 1;
             this.lastShotAt = now;
             this.semiAutoReleased = false;
-            this.shootAnimUntil = now + 180;
+            this.shootAnimUntil = now + (this.weaponId === 'knife' ? 280 : 180);
+            if (this.weaponId === 'knife') {
+              this.knifeAnimUntil = now + 360;
+            }
 
             const origin: Vec3 = {
               x: this.pos.x,
@@ -537,15 +546,18 @@ export class PlayerController {
         }
       }
 
-      // Determine network animState
-      if (isReloading) animState = 'reload';
+      // Determine network animState (walk, run, jump, crouch, reload, switch, throw, knife, shoot, death)
+      if (now < this.throwAnimUntil) animState = 'throw';
+      else if (now < this.knifeAnimUntil) animState = 'knife';
+      else if (isReloading) animState = 'reload';
+      else if (now < this.switchAnimUntil) animState = 'switch';
       else if (now < this.shootAnimUntil) animState = 'shoot';
       else if (!this.grounded) animState = 'jump';
       else if (crouching) animState = 'crouch';
       else if (fwd < 0) animState = 'walk_back';
       else if (strafe < 0 && fwd === 0) animState = 'strafe_left';
       else if (strafe > 0 && fwd === 0) animState = 'strafe_right';
-      else if (isMoving) animState = 'run';
+      else if (isMoving) animState = isSprinting ? 'run' : 'walk';
       else animState = 'idle';
     }
 

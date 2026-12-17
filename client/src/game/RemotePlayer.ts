@@ -56,6 +56,10 @@ export class RemotePlayer {
   private reloadPhase = 0;
   private recoilKick = 0;
   private knifeSlashT = 0;
+  private throwT = 0;
+  private wasThrowing = false;
+  private switchT = 0;
+  private wasSwitching = false;
   private wasShooting = false;
   private prevYVel = 0;
   private landDip = 0;
@@ -215,12 +219,35 @@ export class RemotePlayer {
     this.setAgentBoneEuler('spine2', -pitch * 0.35 - this.recoilKick * 0.05, 0.08, 0);
     this.setAgentBoneEuler('head', -pitch * 0.55, -0.06, 0);
 
-    // Tactical weapon holding arms (bring from A-pose forward into aim stance)
+    // Tactical weapon holding arms + throw, switch, reload, knife slash
     const cat = this.currentWeaponId ? this.getWeaponCategory(this.currentWeaponId) : 'rifle';
-    const relDip = Math.sin(Math.min(1, this.reloadBlend) * Math.PI) * 0.35;
-    if (cat === 'knife') {
+    const relDip = Math.sin(Math.min(1, this.reloadBlend) * Math.PI) * 0.38;
+    if (this.throwT > 0.02) {
+      const tp = 1 - this.throwT;
+      if (tp < 0.42) {
+        const u = tp / 0.42;
+        this.setAgentBoneEuler('spine2', -pitch * 0.3, -u * 0.55, 0);
+        this.setAgentBoneEuler('arm_u_r', -1.0 - u * 1.4, -0.25 - u * 0.45, -0.45);
+        this.setAgentBoneEuler('arm_l_r', -0.45 - u * 0.65, 0, 0);
+        this.setAgentBoneEuler('arm_u_l', -1.15, 0.15, 0.35);
+      } else {
+        const u = Math.min(1, (tp - 0.42) / 0.38);
+        this.setAgentBoneEuler('spine2', -pitch * 0.3, -0.55 + u * 1.15, 0);
+        this.setAgentBoneEuler('arm_u_r', -2.4 + u * 2.0, -0.7 + u * 0.95, -0.45 + u * 0.55);
+        this.setAgentBoneEuler('arm_l_r', -1.1 + u * 0.95, 0, 0);
+        this.setAgentBoneEuler('arm_u_l', -1.15 + u * 0.6, 0.3, 0.45);
+      }
+    } else if (this.switchT > 0.02) {
+      const dip = Math.sin(this.switchT * Math.PI);
+      this.setAgentBoneEuler('spine2', -pitch * 0.3, -dip * 0.22, 0);
+      this.setAgentBoneEuler('arm_u_r', -1.08 + dip * 0.85, 0.24 - dip * 0.35, -0.58 + dip * 0.32);
+      this.setAgentBoneEuler('arm_l_r', -0.62 + dip * 0.3, 0, 0);
+      this.setAgentBoneEuler('arm_u_l', -1.16 + dip * 0.55, -0.46, 0.56 - dip * 0.25);
+      this.setAgentBoneEuler('arm_l_l', -0.58 + dip * 0.25, 0, 0);
+    } else if (cat === 'knife' || this.knifeSlashT > 0.02) {
       const slash = Math.sin(this.knifeSlashT * Math.PI);
-      this.setAgentBoneEuler('arm_u_r', -0.75 - slash * 0.85, 0.25 + slash * 0.5, -0.45);
+      this.setAgentBoneEuler('spine2', -pitch * 0.3, slash * 0.48, 0);
+      this.setAgentBoneEuler('arm_u_r', -0.75 - slash * 0.95, 0.25 + slash * 0.55, -0.45);
       this.setAgentBoneEuler('arm_l_r', -0.55 - slash * 0.35, 0, 0);
       this.setAgentBoneEuler('arm_u_l', -0.35 + stride * 0.45, -0.15, 0.55);
       this.setAgentBoneEuler('arm_l_l', -0.35, 0, 0);
@@ -395,6 +422,9 @@ export class RemotePlayer {
 
   private equipWeapon(weaponId: WeaponId): void {
     if (this.currentWeaponId === weaponId) return;
+    if (this.currentWeaponId !== null) {
+      this.switchT = 1.0;
+    }
     this.currentWeaponId = weaponId;
     this.weaponHolder.clear();
     const def = WEAPONS[weaponId];
@@ -416,10 +446,15 @@ export class RemotePlayer {
     switch (anim) {
       case 'death':
         return 'Death_A';
+      case 'throw':
+        return 'Throw';
+      case 'knife':
       case 'shoot':
         return isOneHand ? 'Ranged_1H_Shoot' : 'Ranged_2H_Shoot';
       case 'reload':
         return isOneHand ? 'Ranged_1H_Reload' : 'Ranged_2H_Reload';
+      case 'switch':
+        return 'Interact';
       case 'jump':
         return 'Jump_Idle';
       case 'crouch':
@@ -432,6 +467,7 @@ export class RemotePlayer {
         return 'Running_Strafe_Right';
       case 'walk_back':
         return 'Walking_Backwards';
+      case 'walk':
       case 'run':
         return isOneHand ? 'Running_A' : 'Running_HoldingRifle';
       case 'idle':
@@ -677,10 +713,10 @@ export class RemotePlayer {
     this.root.rotation.y += diff * Math.min(1, dt * 16);
 
     const hspeed = Math.hypot(this.smoothedVel.x, this.smoothedVel.z);
-    const isShooting = this.alive && this.netAnimState === 'shoot';
+    const isShooting = this.alive && (this.netAnimState === 'shoot' || this.netAnimState === 'knife');
     if (isShooting && !this.wasShooting) {
       this.recoilKick = 1.0;
-      if (this.currentWeaponId === 'knife') {
+      if (this.currentWeaponId === 'knife' || this.netAnimState === 'knife') {
         this.knifeSlashT = 1.0;
       }
     } else if (isShooting) {
@@ -688,7 +724,21 @@ export class RemotePlayer {
     }
     this.wasShooting = isShooting;
     this.recoilKick = Math.max(0, this.recoilKick - dt * 7.2);
-    this.knifeSlashT = Math.max(0, this.knifeSlashT - dt * 4.2);
+    this.knifeSlashT = Math.max(0, this.knifeSlashT - dt * 3.8);
+
+    const isThrowing = this.alive && this.netAnimState === 'throw';
+    if (isThrowing && !this.wasThrowing) {
+      this.throwT = 1.0;
+    }
+    this.wasThrowing = isThrowing;
+    this.throwT = Math.max(0, this.throwT - dt / 0.55);
+
+    const isSwitching = this.alive && this.netAnimState === 'switch';
+    if (isSwitching && !this.wasSwitching) {
+      this.switchT = 1.0;
+    }
+    this.wasSwitching = isSwitching;
+    this.switchT = Math.max(0, this.switchT - dt / 0.42);
 
     const isReloading = this.alive && this.netAnimState === 'reload';
     this.reloadBlend += ((isReloading ? 1 : 0) - this.reloadBlend) * Math.min(1, dt * 10);
@@ -710,7 +760,14 @@ export class RemotePlayer {
     this.jumpBlend += ((wantJump ? 1 : 0) - this.jumpBlend) * Math.min(1, dt * 11);
 
     const sprintTarget =
-      this.alive && !wantCrouch && !wantJump && !isShooting && !isReloading && hspeed > 5.5
+      this.alive &&
+      this.netAnimState !== 'walk' &&
+      !wantCrouch &&
+      !wantJump &&
+      !isShooting &&
+      !isReloading &&
+      this.throwT <= 0.05 &&
+      hspeed > 5.5
         ? Math.min(1, (hspeed - 5.2) / 2.2)
         : 0;
     this.sprintBlend += (sprintTarget - this.sprintBlend) * Math.min(1, dt * 9);
