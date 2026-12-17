@@ -16,6 +16,7 @@ export class RemotePlayer {
   private model: THREE.Group;
   private isStylizedAgent = false;
   private modelBaseScale = CHARACTER_SCALE;
+  private modelBaseY = 0;
   private agentBones = new Map<string, { bone: THREE.Object3D; restQuat: THREE.Quaternion }>();
   private walkPhase = 0;
   private deathBlend = 0;
@@ -95,26 +96,27 @@ export class RemotePlayer {
     this.targetYaw = state.yaw;
     this.targetPitch = state.pitch;
 
-    // Clone stylized Valorant/Fortnite Blender agent (fallback to Mannequin_Medium)
+    // Clone realistic rigged CS tactical operator (fallback to Mannequin_Medium)
     const cloned = loader.cloneAgent(assets, state.team, state.id);
     this.model = cloned.group;
     this.isStylizedAgent = cloned.isStylizedAgent;
-    this.modelBaseScale = this.isStylizedAgent ? 1.08 : CHARACTER_SCALE;
-    this.model.scale.setScalar(this.modelBaseScale);
-    if (!this.isStylizedAgent) {
-      this.applyTeamMaterial(state.team);
-    }
+    this.modelBaseScale = CHARACTER_SCALE;
     this.root.add(this.model);
 
-    // Find bones (supports both stylized Blender agents and KayKit Mannequin)
-    this.handR = this.findBone(this.model, ['hand_r', 'handr', 'hand.r', 'wristr', 'wrist.r'], 'r');
-    this.handL = this.findBone(this.model, ['hand_l', 'handl', 'hand.l', 'wristl', 'wrist.l'], 'l');
-    this.headBone = this.findNamedBone(this.model, ['head', 'head_end', 'neck']);
-    this.chestBone = this.findNamedBone(this.model, ['spine2', 'chest', 'spine.002', 'spine1', 'spine']);
-
     if (this.isStylizedAgent) {
-      this.cacheAgentBones();
+      this.calibrateRealisticCharacter();
     } else {
+      this.model.scale.setScalar(this.modelBaseScale);
+      this.applyTeamMaterial(state.team);
+    }
+
+    // Find bones (supports both realistic CS operators and fallback Mannequin)
+    this.handR = this.findBone(this.model, ['hand_r', 'r_hand', 'weapon_hand_r', 'handr', 'hand.r', 'wristr'], 'r');
+    this.handL = this.findBone(this.model, ['hand_l', 'l_hand', 'weapon_hand_l', 'handl', 'hand.l', 'wristl'], 'l');
+    this.headBone = this.findNamedBone(this.model, ['head_0', 'head', 'head_end', 'neck']);
+    this.chestBone = this.findNamedBone(this.model, ['spine_2', 'spine2', 'spine_3', 'chest', 'spine_1', 'spine']);
+
+    if (!this.isStylizedAgent) {
       // Add tactical helmet/visor & vest accents for fallback Mannequin
       this.attachTacticalAccents(state.team);
     }
@@ -152,21 +154,61 @@ export class RemotePlayer {
     this.playClip('Ranged_2H_Aiming');
   }
 
-  private cacheAgentBones(): void {
+  private findCsBone(patterns: string[]): THREE.Object3D | null {
+    for (const pat of patterns) {
+      const low = pat.toLowerCase();
+      let found: THREE.Object3D | null = null;
+      this.model.traverse((obj) => {
+        if (found) return;
+        const n = obj.name.toLowerCase();
+        if (n.includes('twist') || n.includes('jiggle') || n.includes('_end') || n.includes('nub') || n.includes('lock')) {
+          return;
+        }
+        if (n.includes(low)) {
+          found = obj;
+        }
+      });
+      if (found) return found;
+    }
+    return null;
+  }
+
+  private calibrateRealisticCharacter(): void {
     this.agentBones.clear();
-    const names = [
-      'pelvis', 'spine', 'spine2', 'neck', 'head',
-      'arm_u_l', 'arm_l_l', 'hand_l',
-      'arm_u_r', 'arm_l_r', 'hand_r',
-      'leg_u_l', 'leg_l_l', 'foot_l',
-      'leg_u_r', 'leg_l_r', 'foot_r',
-    ];
-    for (const nm of names) {
-      const b = this.model.getObjectByName(nm);
+    const mapSpec: Record<string, string[]> = {
+      pelvis: ['pelvis'],
+      spine: ['spine_1', 'spine1', 'spine_0', 'spine'],
+      spine2: ['spine_2', 'spine2', 'spine_3', 'spine3'],
+      head: ['head_0', 'head'],
+      leg_u_l: ['leg_upper_l', 'l_thigh', 'leg_u_l'],
+      leg_l_l: ['leg_lower_l', 'l_calf', 'leg_l_l'],
+      foot_l: ['ankle_l', 'l_foot', 'foot_l'],
+      leg_u_r: ['leg_upper_r', 'r_thigh', 'leg_u_r'],
+      leg_l_r: ['leg_lower_r', 'r_calf', 'leg_l_r'],
+      foot_r: ['ankle_r', 'r_foot', 'foot_r'],
+      arm_u_l: ['arm_upper_l', 'l_upperarm', 'arm_u_l'],
+      arm_l_l: ['arm_lower_l', 'l_forearm', 'arm_l_l'],
+      hand_l: ['hand_l', 'l_hand', 'weapon_hand_l'],
+      arm_u_r: ['arm_upper_r', 'r_upperarm', 'arm_u_r'],
+      arm_l_r: ['arm_lower_r', 'r_forearm', 'arm_l_r'],
+      hand_r: ['hand_r', 'r_hand', 'weapon_hand_r'],
+    };
+    for (const [key, pats] of Object.entries(mapSpec)) {
+      const b = this.findCsBone(pats);
       if (b) {
-        this.agentBones.set(nm, { bone: b, restQuat: b.quaternion.clone() });
+        this.agentBones.set(key, { bone: b, restQuat: b.quaternion.clone() });
       }
     }
+
+    // Normalize scale & ground feet flush on y = 0 from bounding box / bone height
+    this.model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.model);
+    const height = Math.max(0.1, box.max.y - box.min.y);
+    const targetH = 1.96;
+    this.modelBaseScale = targetH / height;
+    this.modelBaseY = -box.min.y * this.modelBaseScale;
+    this.model.scale.setScalar(this.modelBaseScale);
+    this.model.position.y = this.modelBaseY;
   }
 
   private setAgentBoneEuler(name: string, rx: number, ry: number, rz: number): void {
@@ -266,7 +308,7 @@ export class RemotePlayer {
 
     this.model.scale.setScalar(this.modelBaseScale);
     this.model.rotation.x = 0;
-    this.model.position.y = -(this.crouchBlend * 0.34 + this.landDip * 0.32);
+    this.model.position.y = this.modelBaseY - (this.crouchBlend * 0.34 + this.landDip * 0.32);
   }
 
   private findBone(

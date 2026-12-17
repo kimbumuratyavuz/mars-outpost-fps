@@ -92,19 +92,18 @@ export class AssetLoader {
         return null;
       }
     };
-    const [a1, a2, a3, o1, o2, o3] = await Promise.all([
-      loadAgent('/assets/characters/agent_alpha_1.glb'),
-      loadAgent('/assets/characters/agent_alpha_2.glb'),
-      loadAgent('/assets/characters/agent_alpha_3.glb'),
-      loadAgent('/assets/characters/agent_omega_1.glb'),
-      loadAgent('/assets/characters/agent_omega_2.glb'),
-      loadAgent('/assets/characters/agent_omega_3.glb'),
+    const [a1, a2, a3, o1, o2] = await Promise.all([
+      loadAgent('/assets/characters/t_1.glb'),
+      loadAgent('/assets/characters/t_2.glb'),
+      loadAgent('/assets/characters/t_3.glb'),
+      loadAgent('/assets/characters/ct_1.glb'),
+      loadAgent('/assets/characters/ct_2.glb'),
     ]);
     const agentModels = {
       alpha: [a1, a2, a3].filter((x): x is THREE.Group => x !== null),
-      omega: [o1, o2, o3].filter((x): x is THREE.Group => x !== null),
+      omega: [o1, o2].filter((x): x is THREE.Group => x !== null),
     };
-    bump('Stilize ajan karakterleri yüklendi');
+    bump('Gerçekçi operatör karakterleri yüklendi');
 
     // 3. Load Animation packs
     const animations: Record<string, THREE.AnimationClip> = {};

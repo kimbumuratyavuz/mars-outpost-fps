@@ -6,8 +6,8 @@ import type { MapId } from '../types.js';
 export const DE_BEYOGLU_MAP: MapDefinition = ({
   "id": "de_beyoglu",
   "name": "Beyoğlu / Taksim",
-  "tag": "İSTİKLAL & METRO · GECE 5v5",
-  "description": "Galata Meydanı'ndan Gezi Parkı'na diyagonal İstiklal Caddesi, açılı nostaljik kırmızı tramvay, yükseltilmiş Taksim Cumhuriyet Meydanı, Çiçek Pasajı ve yeraltı neon Metro Alt Geçidi.",
+  "tag": "İSTİKLAL & METRO · GÜNDÜZ 5v5",
+  "description": "Güneşli İstanbul gündüzünde Galata Meydanı'ndan Gezi Parkı'na diyagonal İstiklal Caddesi, açılı nostaljik kırmızı tramvay, Taksim Cumhuriyet Meydanı, Çiçek Pasajı ve yeraltı Metro Alt Geçidi.",
   "meshMap": true,
   "modelPath": "/assets/maps/de_beyoglu.glb",
   "modelScale": 1.0,
@@ -17,199 +17,56 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
     "z": 0.0
   },
   "minimapImage": "/assets/maps/de_beyoglu_minimap.png",
-  "ambientSound": "city_night",
+  "ambientSound": "mountain_breeze",
   "arenaHalfX": 54.0,
   "arenaHalfZ": 46.0,
   "theme": {
     "skyStops": [
       [
         0.0,
-        "#0c1428"
+        "#1d66c2"
       ],
       [
-        0.45,
-        "#1a1f3d"
+        0.42,
+        "#5fa0de"
       ],
       [
         0.78,
-        "#2b2848"
+        "#c4e0f7"
       ],
       [
         1.0,
-        "#1b1c2e"
+        "#dce8f2"
       ]
     ],
-    "fogColor": "#1e2038",
-    "fogDensity": 0.003,
-    "groundBase": "#202230",
-    "groundDetailA": "rgba(95, 110, 155, 0.14)",
-    "groundDetailB": "rgba(24, 26, 40, 0.22)",
-    "gridColor": "rgba(180, 200, 255, 0.05)",
+    "fogColor": "#cfe2f0",
+    "fogDensity": 0.0013,
+    "groundBase": "#8c919b",
+    "groundDetailA": "rgba(215, 224, 236, 0.16)",
+    "groundDetailB": "rgba(96, 104, 118, 0.16)",
+    "gridColor": "rgba(255, 255, 255, 0.05)",
     "wallColor": 12755320,
     "wallSecondaryColor": 11109992,
     "wallDarkColor": 5525062,
     "wallCapColor": 8612432,
-    "sunColor": "#9bb8ff",
-    "sunIntensity": 0.68,
-    "sunPitchDeg": -46.0,
-    "sunYawDeg": 38.0,
-    "ambientEnergy": 0.6,
-    "tonemapExposure": 1.15,
-    "glowIntensity": 0.56,
+    "sunColor": "#fff4d9",
+    "sunIntensity": 1.55,
+    "sunPitchDeg": -40.0,
+    "sunYawDeg": 42.0,
+    "ambientEnergy": 0.62,
+    "tonemapExposure": 1.02,
+    "glowIntensity": 0.16,
     "ssaoEnabled": true,
-    "hemiSky": 4871032,
-    "hemiGround": 1776686,
-    "minimapBg": "#0b0f1e",
-    "skyTopColor": "#0c1428",
-    "skyHorizonColor": "#2b2848",
-    "groundHorizonColor": "#1b1c2e",
-    "groundBottomColor": "#0d0e18",
-    "ambientColor": "#4c567d"
+    "hemiSky": 13887231,
+    "hemiGround": 7502964,
+    "minimapBg": "#121d2b",
+    "skyTopColor": "#1d66c2",
+    "skyHorizonColor": "#c4e0f7",
+    "groundHorizonColor": "#b8c8d6",
+    "groundBottomColor": "#6a7682",
+    "ambientColor": "#dce8f5"
   },
   "lights": [
-    {
-      "type": "omni",
-      "position": [
-        -41.0,
-        5.05,
-        0.0
-      ],
-      "color": "#ffbe6b",
-      "energy": 2.8,
-      "range": 21.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        41.5,
-        3.45,
-        0.0
-      ],
-      "color": "#ffcb7d",
-      "energy": 2.8,
-      "range": 21.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -21.5,
-        4.2,
-        -4.6
-      ],
-      "color": "#ff2a85",
-      "energy": 2.2,
-      "range": 16.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -1.0,
-        3.45,
-        -6.2
-      ],
-      "color": "#ffd08a",
-      "energy": 2.8,
-      "range": 19.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        14.5,
-        4.2,
-        8.5
-      ],
-      "color": "#00e5ff",
-      "energy": 2.2,
-      "range": 16.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        24.5,
-        4.2,
-        6.2
-      ],
-      "color": "#ffb020",
-      "energy": 2.1,
-      "range": 15.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        7.5,
-        5.6,
-        -26.5
-      ],
-      "color": "#ffd99a",
-      "energy": 3.1,
-      "range": 24.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -4.5,
-        4.1,
-        -20.2
-      ],
-      "color": "#00e5ff",
-      "energy": 1.9,
-      "range": 14.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        22.5,
-        4.65,
-        -34.5
-      ],
-      "color": "#ffcb7d",
-      "energy": 2.4,
-      "range": 17.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -39.6,
-        4.0,
-        -26.5
-      ],
-      "color": "#ff2a85",
-      "energy": 2.2,
-      "range": 16.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -24.8,
-        4.0,
-        -27.5
-      ],
-      "color": "#ffb020",
-      "energy": 2.1,
-      "range": 16.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
     {
       "type": "omni",
       "position": [
@@ -217,22 +74,9 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
         5.2,
         20.0
       ],
-      "color": "#ffd488",
-      "energy": 3.2,
-      "range": 22.0,
-      "attenuation": 1.5,
-      "shadow": false
-    },
-    {
-      "type": "omni",
-      "position": [
-        -5.5,
-        3.45,
-        19.8
-      ],
-      "color": "#ffbe6b",
-      "energy": 2.1,
-      "range": 15.0,
+      "color": "#fff0d4",
+      "energy": 1.6,
+      "range": 20.0,
       "attenuation": 1.5,
       "shadow": false
     },
@@ -243,8 +87,8 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
         1.4,
         36.7
       ],
-      "color": "#00e5ff",
-      "energy": 2.5,
+      "color": "#d8f0ff",
+      "energy": 2.0,
       "range": 18.0,
       "attenuation": 1.5,
       "shadow": false
@@ -256,8 +100,8 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
         1.4,
         36.7
       ],
-      "color": "#ff2a85",
-      "energy": 2.6,
+      "color": "#fff3dc",
+      "energy": 2.0,
       "range": 19.0,
       "attenuation": 1.5,
       "shadow": false
@@ -269,8 +113,8 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
         1.4,
         36.7
       ],
-      "color": "#00e5ff",
-      "energy": 2.5,
+      "color": "#d8f0ff",
+      "energy": 2.0,
       "range": 18.0,
       "attenuation": 1.5,
       "shadow": false
@@ -282,8 +126,8 @@ export const DE_BEYOGLU_MAP: MapDefinition = ({
         1.3,
         24.5
       ],
-      "color": "#ffb020",
-      "energy": 2.3,
+      "color": "#fff3dc",
+      "energy": 1.8,
       "range": 16.0,
       "attenuation": 1.5,
       "shadow": false
