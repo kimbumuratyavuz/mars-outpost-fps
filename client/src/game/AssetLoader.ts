@@ -93,16 +93,18 @@ export class AssetLoader {
         return null;
       }
     };
-    const [a1, a2, a3, o1, o2] = await Promise.all([
+    const [a1, a2, a3, o1, o2, o3, o4] = await Promise.all([
       loadAgent('/assets/characters/t_1.glb'),
       loadAgent('/assets/characters/t_2.glb'),
       loadAgent('/assets/characters/t_3.glb'),
       loadAgent('/assets/characters/ct_1.glb'),
       loadAgent('/assets/characters/ct_2.glb'),
+      loadAgent('/assets/characters/ct_3.glb'),
+      loadAgent('/assets/characters/ct_4.glb'),
     ]);
     const agentModels = {
       alpha: [a1, a2, a3].filter((x): x is THREE.Group => x !== null),
-      omega: [o1, o2].filter((x): x is THREE.Group => x !== null),
+      omega: [o1, o2, o3, o4].filter((x): x is THREE.Group => x !== null),
     };
     bump('Gerçekçi operatör karakterleri yüklendi');
 

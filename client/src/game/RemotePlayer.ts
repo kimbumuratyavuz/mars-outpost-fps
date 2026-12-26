@@ -113,10 +113,10 @@ export class RemotePlayer {
     }
 
     // Find bones (supports both realistic CS operators and fallback Mannequin)
-    this.handR = this.findBone(this.model, ['hand_r', 'r_hand', 'weapon_hand_r', 'handr', 'hand.r', 'wristr'], 'r');
-    this.handL = this.findBone(this.model, ['hand_l', 'l_hand', 'weapon_hand_l', 'handl', 'hand.l', 'wristl'], 'l');
-    this.headBone = this.findNamedBone(this.model, ['head_0', 'head', 'head_end', 'neck']);
-    this.chestBone = this.findNamedBone(this.model, ['spine_2', 'spine2', 'spine_3', 'chest', 'spine_1', 'spine']);
+    this.handR = this.findBone(this.model, ['mixamorigRightHand', 'hand_r', 'r_hand', 'weapon_hand_r', 'handr', 'hand.r', 'wristr'], 'r');
+    this.handL = this.findBone(this.model, ['mixamorigLeftHand', 'hand_l', 'l_hand', 'weapon_hand_l', 'handl', 'hand.l', 'wristl'], 'l');
+    this.headBone = this.findNamedBone(this.model, ['mixamorigHead', 'head_0', 'head', 'head_end', 'neck']);
+    this.chestBone = this.findNamedBone(this.model, ['mixamorigSpine2', 'spine_2', 'spine2', 'spine_3', 'chest', 'spine_1', 'spine']);
 
     if (!this.isStylizedAgent) {
       // Add tactical helmet/visor & vest accents for fallback Mannequin
@@ -190,22 +190,22 @@ export class RemotePlayer {
   private calibrateRealisticCharacter(): void {
     this.agentBones.clear();
     const mapSpec: Record<string, string[]> = {
-      pelvis: ['pelvis'],
-      spine: ['spine_1', 'spine1', 'spine_0', 'spine'],
-      spine2: ['spine_2', 'spine2', 'spine_3', 'spine3'],
-      head: ['head_0', 'head'],
-      leg_u_l: ['leg_upper_l', 'l_thigh', 'leg_u_l'],
-      leg_l_l: ['leg_lower_l', 'l_calf', 'leg_l_l'],
-      foot_l: ['ankle_l', 'l_foot', 'foot_l'],
-      leg_u_r: ['leg_upper_r', 'r_thigh', 'leg_u_r'],
-      leg_l_r: ['leg_lower_r', 'r_calf', 'leg_l_r'],
-      foot_r: ['ankle_r', 'r_foot', 'foot_r'],
-      arm_u_l: ['arm_upper_l', 'l_upperarm', 'arm_u_l'],
-      arm_l_l: ['arm_lower_l', 'l_forearm', 'arm_l_l'],
-      hand_l: ['hand_l', 'l_hand', 'weapon_hand_l'],
-      arm_u_r: ['arm_upper_r', 'r_upperarm', 'arm_u_r'],
-      arm_l_r: ['arm_lower_r', 'r_forearm', 'arm_l_r'],
-      hand_r: ['hand_r', 'r_hand', 'weapon_hand_r'],
+      pelvis: ['mixamorighips', 'pelvis'],
+      spine: ['mixamorigspine', 'spine_1', 'spine1', 'spine_0', 'spine'],
+      spine2: ['mixamorigspine2', 'mixamorigspine1', 'spine_2', 'spine2', 'spine_3', 'spine3'],
+      head: ['mixamorighead', 'head_0', 'head'],
+      leg_u_l: ['mixamorigleftupleg', 'leg_upper_l', 'l_thigh', 'leg_u_l'],
+      leg_l_l: ['mixamorigleftleg', 'leg_lower_l', 'l_calf', 'leg_l_l'],
+      foot_l: ['mixamorigleftfoot', 'ankle_l', 'l_foot', 'foot_l'],
+      leg_u_r: ['mixamorigrightupleg', 'leg_upper_r', 'r_thigh', 'leg_u_r'],
+      leg_l_r: ['mixamorigrightleg', 'leg_lower_r', 'r_calf', 'leg_l_r'],
+      foot_r: ['mixamorigrightfoot', 'ankle_r', 'r_foot', 'foot_r'],
+      arm_u_l: ['mixamorigleftarm', 'arm_upper_l', 'l_upperarm', 'arm_u_l'],
+      arm_l_l: ['mixamorigleftforearm', 'arm_lower_l', 'l_forearm', 'arm_l_l'],
+      hand_l: ['mixamoriglefthand', 'hand_l', 'l_hand', 'weapon_hand_l'],
+      arm_u_r: ['mixamorigrightarm', 'arm_upper_r', 'r_upperarm', 'arm_u_r'],
+      arm_l_r: ['mixamorigrightforearm', 'arm_lower_r', 'r_forearm', 'arm_l_r'],
+      hand_r: ['mixamorigrighthand', 'hand_r', 'r_hand', 'weapon_hand_r'],
     };
     for (const [key, pats] of Object.entries(mapSpec)) {
       const b = this.findCsBone(pats);
