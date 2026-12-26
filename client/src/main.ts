@@ -30,6 +30,7 @@ import {
 } from './ui/FullscreenManager';
 import { Minimap } from './ui/Minimap';
 import { TouchControls } from './ui/TouchControls';
+import { CharacterShowcaseModal } from './ui/CharacterShowcaseModal';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -1472,6 +1473,11 @@ async function bootstrap(): Promise<void> {
   });
 
   // Wire first-visit Fullscreen Offer modal
+  const characterShowcase = new CharacterShowcaseModal();
+  document.getElementById('btn-open-characters')?.addEventListener('click', () => {
+    characterShowcase.open('ct_1');
+  });
+
   const fsPrompt = $('fullscreen-prompt-overlay');
   $('btn-fs-accept').addEventListener('click', async () => {
     await enterFullscreen();

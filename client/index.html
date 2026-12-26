@@ -46,7 +46,10 @@
           <div class="nick-box glass">
             <div class="nick-top-row">
               <label for="nickname-input">OYUNCU ADIN (GİRİŞSİZ)</label>
-              <button data-fullscreen-btn class="btn btn-ghost btn-sm">⛶ TAM EKRAN</button>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button id="btn-open-characters" class="btn btn-accent btn-sm">KARAKTERLER</button>
+                <button data-fullscreen-btn class="btn btn-ghost btn-sm">⛶ TAM EKRAN</button>
+              </div>
             </div>
             <input id="nickname-input" type="text" maxlength="18" placeholder="Takma adın..." />
             <span id="conn-badge" class="conn-dot">Bağlanıyor...</span>
@@ -578,6 +581,28 @@
         <div class="fs-prompt-actions">
           <button id="btn-fs-accept" class="btn btn-primary btn-lg">⛶ TAM EKRANA GEÇ</button>
           <button id="btn-fs-skip" class="btn btn-ghost">ŞİMDİLİK GEÇ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Characters 3D Showcase Modal -->
+    <div id="characters-modal" class="overlay">
+      <div class="chars-shell glass">
+        <div class="chars-header">
+          <div>
+            <h2>KARAKTERLER</h2>
+            <p class="muted">Soldan karakter seç · Sağda 3D incele (sürükle &amp; yakınlaştır)</p>
+          </div>
+          <button id="btn-characters-close" class="btn btn-ghost btn-sm">← MENÜYE DÖN</button>
+        </div>
+        <div class="chars-body">
+          <aside id="characters-list" class="chars-list"></aside>
+          <div id="characters-stage" class="chars-stage">
+            <div class="char-preview-badge">
+              <div id="char-preview-team" class="char-preview-team omega">OMEGA · CT</div>
+              <div id="char-preview-name" class="char-preview-name">Asker (CT-1)</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
